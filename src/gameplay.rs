@@ -1,9 +1,14 @@
 use super::*;
-use crate::ai::{clamp_pitch, nrm, player_speed, update_ai};
+use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, update_ai};
+use crate::duel::burst_speed;
 use macroquad::rand::gen_range;
 
 fn score_goal(game: &mut Game, side: Side) {
     game.score[side.idx()] += 1;
+    let own_goal = game.ball.last_side != side;
+    let team = &mut game.stats.teams[side.idx()];
+    team.goals += 1;
+    team.central_goals += (!own_goal && diagnostics::is_central(game.ball.kick_pos)) as u32;
     game.kick_side = side.other();
     game.ball.carrier = None;
     game.ball.vel = Vec2::ZERO;
@@ -53,7 +58,7 @@ fn update_effects(game: &mut Game, dt: f32) {
         if let Some(i) = popup.player {
             if let Some(p) = game.players.get(i) {
                 let lane = (i % 4) as f32 - 1.5;
-                popup.pos = p.pos + vec2(lane * 10.0, -30.0 - (i % 3) as f32 * 4.0);
+                popup.pos = p.pos + vec2(lane * 10.0, -52.0 - (i % 3) as f32 * 4.0);
             }
         }
         if popup.delay > 0.0 {
@@ -72,6 +77,7 @@ fn update_effects(game: &mut Game, dt: f32) {
     game.particles.retain(|p| p.life > 0.0);
     for p in &mut game.players {
         p.flash_timer = (p.flash_timer - dt).max(0.0);
+        p.stun_timer = (p.stun_timer - dt).max(0.0);
         p.hit_scale = (p.hit_scale - dt * 1.8).max(0.0);
         p.dribble_cooldown = (p.dribble_cooldown - dt).max(0.0);
         p.kick_timer = (p.kick_timer - dt).max(0.0);
@@ -115,14 +121,47 @@ fn curve_target(game: &Game, w: f32, h: f32) -> Option<Vec2> {
     Some(vec2(line, y.clamp(h * 0.5 - half, h * 0.5 + half)))
 }
 
-pub(super) fn update_game(
-    game: &mut Game,
-    mut movement: Vec2,
-    sprint: bool,
-    dt: f32,
-    w: f32,
-    h: f32,
-) {
+fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: bool, dt: f32) {
+    if movement.length_squared() <= 0.01 {
+        if let Some(target) = game.players[selected].move_target {
+            if game.players[selected].pos.distance(target) < 9.0 {
+                game.players[selected].move_target = None;
+            } else {
+                movement = nrm(target - game.players[selected].pos);
+            }
+        }
+    } else {
+        game.players[selected].move_target = None;
+    }
+    let player = &mut game.players[selected];
+    if player.stun_timer > 0.0 {
+        player.vel = Vec2::ZERO;
+        return;
+    }
+    player.is_sprinting = sprint && movement.length_squared() > 0.01 && player.stamina_now > 2.0;
+    if player.slide_timer <= 0.0 && player.dribble_timer > 0.0 {
+        player.vel = player.dribble_dir * burst_speed(player);
+        player.facing = player.dribble_dir;
+        player.pos = clamp_pitch(player.pos + player.vel * dt, PLAYER_R);
+    } else if player.slide_timer <= 0.0 && movement.length_squared() > 0.01 {
+        movement = nrm(movement);
+        let can_sprint = player.is_sprinting;
+        player.vel = movement * player_speed(player) * if can_sprint { 1.5 } else { 1. };
+        player.facing = movement;
+        player.pos = clamp_pitch(player.pos + player.vel * dt, PLAYER_R);
+        if can_sprint {
+            player.stamina_now = (player.stamina_now - 29. * player.fatigue() * dt).max(0.);
+        } else {
+            player.stamina_now =
+                (player.stamina_now + 10. * (1.0 + player.recovery) * dt).min(100.);
+        }
+    } else if player.slide_timer <= 0.0 {
+        player.vel = Vec2::ZERO;
+        player.stamina_now = (player.stamina_now + 13. * (1.0 + player.recovery) * dt).min(100.);
+    }
+}
+
+pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32, w: f32, h: f32) {
     if game.paused {
         return;
     }
@@ -153,42 +192,21 @@ pub(super) fn update_game(
         }
     }
     game.message_time = (game.message_time - dt).max(0.);
-    let selected = game.selected;
-    if movement.length_squared() <= 0.01 {
-        if let Some(target) = game.players[selected].move_target {
-            if game.players[selected].pos.distance(target) < 9.0 {
-                game.players[selected].move_target = None;
-            } else {
-                movement = nrm(target - game.players[selected].pos);
-            }
-        }
-    } else {
-        game.players[selected].move_target = None;
-    }
-    let player = &mut game.players[selected];
-    player.is_sprinting = sprint && movement.length_squared() > 0.01 && player.stamina_now > 2.0;
-    if player.slide_timer <= 0.0 && player.dribble_timer > 0.0 {
-        player.vel = player.dribble_dir * (player_speed(player) * 1.75);
-        player.facing = player.dribble_dir;
-        player.pos = clamp_pitch(player.pos + player.vel * dt, w, h, PLAYER_R);
-    } else if player.slide_timer <= 0.0 && movement.length_squared() > 0.01 {
-        movement = nrm(movement);
-        let can_sprint = player.is_sprinting;
-        player.vel = movement * player_speed(player) * if can_sprint { 1.5 } else { 1. };
-        player.facing = movement;
-        player.pos = clamp_pitch(player.pos + player.vel * dt, w, h, PLAYER_R);
-        if can_sprint {
-            player.stamina_now = (player.stamina_now - 29. * player.fatigue() * dt).max(0.);
+    if let Some(c) = game.ball.carrier {
+        game.hold_time += dt;
+        let p = &game.players[c];
+        game.corner_time = if in_corner(p.side, p.pos) {
+            game.corner_time + dt
         } else {
-            player.stamina_now =
-                (player.stamina_now + 10. * (1.0 + player.recovery) * dt).min(100.);
-        }
-    } else if player.slide_timer <= 0.0 {
-        player.vel = Vec2::ZERO;
-        player.stamina_now = (player.stamina_now + 13. * (1.0 + player.recovery) * dt).min(100.);
+            0.0
+        };
     }
-
-    update_ai(game, w, h, dt, selected);
+    diagnostics::sample(game, dt);
+    let controlled = (!game.autoplay).then_some(game.selected);
+    if let Some(selected) = controlled {
+        move_selected(game, selected, movement, sprint, dt);
+    }
+    update_ai(game, dt, controlled);
 
     if let Some(carrier) = game.ball.carrier {
         let p = &game.players[carrier];
@@ -417,9 +435,8 @@ mod tests {
     }
 
     fn shoot(game: &mut Game, direction: Vec2) {
-        game.aim_origin = game.ball.pos;
-        game.drag_start = vec2(600.0, 400.0);
-        release_aim(game, game.drag_start - direction * 200.0);
+        game.charge = 0.7;
+        release_aim(game, game.players[0].pos + direction * 200.0);
     }
 
     fn run(game: &mut Game, movement: Vec2, frames: usize) {

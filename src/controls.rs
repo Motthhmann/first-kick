@@ -1,5 +1,6 @@
 use super::*;
-use crate::ai::{clamp_pitch, nrm, slide_tackle};
+use crate::ai::{clamp_pitch, nrm};
+use crate::duel::{burst_dribble, slide_tackle};
 use crate::render::{formation_button, switch_button};
 use macroquad::rand::gen_range;
 
@@ -11,79 +12,50 @@ pub(super) fn movement_input() -> (Vec2, bool) {
     )
 }
 
+// Match time runs at 0.66 speed, so a full charge takes 0.8 real seconds.
+const CHARGE_TIME: f32 = 0.53;
+
+/// Pass to the hovered teammate, or shoot toward the cursor with the charged power.
 pub(super) fn release_aim(game: &mut Game, cursor: Vec2) {
-    let Some(carrier) = game.ball.carrier else {
+    let Some(carrier) = game
+        .ball
+        .carrier
+        .filter(|c| game.players[*c].side == Side::Home)
+    else {
         return;
     };
-    if game.players[carrier].side != Side::Home {
-        return;
-    }
-    let receiver = game
-        .hovered_receiver
-        .filter(|i| *i != carrier && game.players[*i].side == Side::Home);
-    // Pool-cue control: pull the cursor behind the ball; the shot travels in
-    // the opposite direction. Teammate hover still selects a pass recipient.
-    let pull = game.drag_start - cursor;
-    let direction = receiver
-        .map(|i| nrm(game.players[i].pos - game.aim_origin))
-        .unwrap_or_else(|| {
-            if pull.length_squared() > 16.0 {
-                nrm(pull)
-            } else {
-                game.players[carrier].facing
-            }
-        });
-    let draw_distance = cursor.distance(game.drag_start);
-    let power = (draw_distance / 300.0).clamp(0.0, 1.0);
+    let receiver = game.hovered_receiver.take().filter(|i| *i != carrier);
     let p = &game.players[carrier];
-    let player_pos = p.pos;
-    let player_side = p.side;
-    let shot_curve = p.shot_curve;
-    let pass_curve = p.pass_curve;
-    let shot_power = p.shot_power;
-    let pass_speed = p.pass_speed;
-    let shot_stat = p.stats.shot;
-    let pass_stat = p.stats.pass;
-    let composed_pace = p.composed_pace();
-    let shot = receiver.is_none();
-    let pace = if shot {
-        340.0 + power * 300.0 + shot_stat * 15.0 + shot_power * 105.0 + composed_pace
-    } else {
-        225.0 + power * 190.0 + pass_stat * 15.0 + pass_speed * 100.0
-    };
-    let side = player_side;
-    let curve = if shot { shot_curve } else { pass_curve };
-    game.ball.pos = player_pos + direction * (PLAYER_R + BALL_R + 2.0);
-    game.ball.vel = direction * pace;
-    game.ball.carrier = None;
-    game.ball.is_shot = shot;
-    game.ball.keeper_checked = false;
-    game.ball.last_side = side;
-    game.ball.curve = curve;
-    game.ball.aim_target = receiver;
-    game.players[carrier].kick_timer = 0.28;
-    game.aim = false;
+    let pos = p.pos;
     if let Some(receiver) = receiver {
+        let path = game.players[receiver].pos - pos;
+        let power = (path.length() / 300.0).min(1.0);
+        let pace = 225.0 + power * 190.0 + p.stats.pass * 15.0 + p.pass_speed * 100.0;
+        game.kick(carrier, nrm(path) * pace, false, Some(receiver));
         game.selected = receiver.min(3);
         let words = ["HERE YOU GO!", "1-2!", "ON THE RUN!", "THREADING IT!"];
-        game.phrase(
-            words[gen_range(0, words.len())],
-            Some(carrier),
-            player_pos,
-            WHITE,
-        );
-        game.spark_burst(player_pos, Color::from_rgba(151, 235, 255, 240), 5);
+        game.phrase(words[gen_range(0, words.len())], Some(carrier), pos, WHITE);
+        game.spark_burst(pos, Color::from_rgba(151, 235, 255, 240), 5);
     } else {
+        let direction = nrm(cursor - pos);
+        let pace = 340.0
+            + game.charge * 300.0
+            + p.stats.shot * 15.0
+            + p.shot_power * 105.0
+            + p.composed_pace();
+        game.kick(carrier, direction * pace, true, None);
         let words = ["HAVE A GO!", "TOP BINS!", "LET IT FLY!", "WHAT A HIT!"];
-        game.phrase(
-            words[gen_range(0, words.len())],
-            Some(carrier),
-            player_pos,
-            Color::from_rgba(255, 237, 166, 255),
-        );
-        game.spark_burst(player_pos, Color::from_rgba(255, 224, 118, 240), 7);
+        let color = Color::from_rgba(255, 237, 166, 255);
+        game.phrase(words[gen_range(0, words.len())], Some(carrier), pos, color);
+        game.spark_burst(pos, Color::from_rgba(255, 224, 118, 240), 7);
     }
-    game.hovered_receiver = None;
+}
+
+fn teammate_at(game: &Game, cursor: Vec2) -> Option<usize> {
+    let distance = |i: usize| game.players[i].pos.distance(cursor);
+    (0..4)
+        .filter(|i| distance(*i) < PLAYER_R * 2.0)
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
 }
 
 fn switch_player(game: &mut Game, cursor: Vec2) {
@@ -101,7 +73,7 @@ fn switch_player(game: &mut Game, cursor: Vec2) {
     }
 }
 
-pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
+pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
     if is_key_pressed(KeyCode::P) && game.phase == Phase::Playing {
         game.paused = !game.paused;
     }
@@ -133,6 +105,13 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
         switch_player(game, cursor);
     }
 
+    let home_carrier = game
+        .ball
+        .carrier
+        .filter(|i| game.players[*i].side == Side::Home);
+    if home_carrier.is_none() {
+        game.aim = false;
+    }
     if is_mouse_button_pressed(MouseButton::Left) {
         if formation_button().contains(cursor) {
             game.formation = (game.formation + 1) % 3;
@@ -141,63 +120,21 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
                 QuickSwitchMode::Ball => QuickSwitchMode::Cursor,
                 QuickSwitchMode::Cursor => QuickSwitchMode::Ball,
             };
-        } else if game
-            .ball
-            .carrier
-            .is_some_and(|i| game.players[i].side == Side::Home)
-            && cursor.distance(game.ball.pos) < PLAYER_R * 2.2
-        {
+        } else if home_carrier.is_some() {
             game.aim = true;
-            game.drag_start = cursor;
-            game.aim_origin = game.ball.pos;
+            game.charge = 0.0;
             game.hover_time = 0.0;
             game.hover_candidate = None;
             game.hovered_receiver = None;
-        } else if let Some(clicked) =
-            (0..4).find(|i| game.players[*i].pos.distance(cursor) < PLAYER_R * 1.55)
-        {
-            game.selected = clicked;
-            game.aim = false;
-        } else if game
-            .ball
-            .carrier
-            .is_some_and(|i| game.players[i].side == Side::Home)
-        {
-            game.aim = true;
-            game.drag_start = cursor;
-            game.aim_origin = game.ball.pos;
-            game.hover_time = 0.0;
-            game.hover_candidate = None;
-            game.hovered_receiver = None;
-        } else {
-            let clicked = (0..4).min_by(|a, b| {
-                game.players[*a]
-                    .pos
-                    .distance(cursor)
-                    .total_cmp(&game.players[*b].pos.distance(cursor))
-            });
-            if let Some(i) =
-                clicked.filter(|i| game.players[*i].pos.distance(cursor) < PLAYER_R * 1.9)
-            {
-                game.selected = i;
-            }
+        } else if let Some(i) = teammate_at(game, cursor) {
+            game.selected = i;
         }
     }
-    if is_mouse_button_down(MouseButton::Left) && game.aim {
-        game.aim_origin = game.ball.pos;
-        let candidate = (0..4)
-            .filter(|i| Some(*i) != game.ball.carrier)
-            .filter(|i| game.players[*i].pos.distance(cursor) < PLAYER_R * 2.0)
-            .min_by(|a, b| {
-                game.players[*a]
-                    .pos
-                    .distance(cursor)
-                    .total_cmp(&game.players[*b].pos.distance(cursor))
-            });
+    if game.aim && is_mouse_button_down(MouseButton::Left) {
+        game.charge = (game.charge + dt / CHARGE_TIME).min(1.0);
+        let candidate = teammate_at(game, cursor).filter(|i| Some(*i) != home_carrier);
         if candidate == game.hover_candidate {
-            if candidate.is_some() {
-                game.hover_time += dt;
-            }
+            game.hover_time += dt;
         } else {
             game.hover_candidate = candidate;
             game.hover_time = 0.0;
@@ -206,18 +143,21 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
         if game.hover_time >= 0.18 {
             game.hovered_receiver = candidate;
         }
-    }
-    if is_mouse_button_released(MouseButton::Left) && game.aim {
+    } else if game.aim {
         game.aim = false;
-        if cursor.distance(game.drag_start) > 10.0 {
-            release_aim(game, cursor);
+        // A quick click on a teammate selects them, and letting go on the
+        // player with the ball cancels the shot. Anything else is a kick.
+        match teammate_at(game, cursor) {
+            Some(i) if game.hovered_receiver.is_none() => game.selected = i,
+            _ => release_aim(game, cursor),
         }
     }
 
     if is_mouse_button_pressed(MouseButton::Right) {
         let i = game.selected;
         if game.ball.carrier == Some(i) {
-            if game.players[i].dribble_cooldown <= 0.0 {
+            let direction = nrm(cursor - game.players[i].pos);
+            if burst_dribble(game, i, direction) {
                 let player = &mut game.players[i];
                 if player.dribble_chain_timer > 0.0 {
                     player.dribble_chain = player.dribble_chain.saturating_add(1);
@@ -225,12 +165,8 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
                     player.dribble_chain = 1;
                 }
                 player.dribble_chain_timer = 6.5;
-                player.dribble_timer = 0.34;
-                player.dribble_cooldown = 0.82;
-                player.dribble_dir = nrm(cursor - player.pos);
                 let pos = player.pos;
                 let chain = player.dribble_chain;
-                game.spark_burst(pos, Color::from_rgba(175, 242, 255, 230), 7);
                 if chain >= 3 {
                     game.specialty_phrase(
                         "ANKARA MESSI!",
@@ -251,8 +187,10 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
                 } else {
                     game.phrase("ZIP!", Some(i), pos, WHITE);
                 }
-            } else {
+            } else if game.players[i].dribble_cooldown > 0.0 {
                 game.toast("Dribble is recharging.");
+            } else {
+                game.toast("Too tired to burst. Slow down to recover.");
             }
         } else if game.ball.carrier.is_none()
             || game
@@ -262,7 +200,7 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
         {
             slide_tackle(game);
         } else {
-            game.players[i].move_target = Some(clamp_pitch(cursor, w, h, PLAYER_R));
+            game.players[i].move_target = Some(clamp_pitch(cursor, PLAYER_R));
         }
     }
 }

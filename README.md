@@ -1,6 +1,6 @@
 # Five-a-side Roguelite prototype
 
-Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.4.1.0`.
+Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.5.0.0`.
 
 ## Run
 
@@ -26,15 +26,35 @@ Run the tests with `cargo test`.
 ## Controls
 
 - **WASD** move the selected outfield player; **Shift** sprints.
-- **Left-click a player** to select them.
+- **Click a player** to select them.
 - **E** switches to the outfield player nearest the ball (or cursor); **V** changes the quick-switch target. The clickable HUD switch panel shows the current mode.
-- **Left-drag back from the ball** like a pool cue to aim a shot and set its power. Hover over a teammate briefly to switch the aim preview to a pass; release to send it.
-- **Right-click** burst-dribbles toward the cursor when your selected player has the ball; slide-tackles toward an opponent carrier or loose ball on defense; otherwise sends your selected player toward the cursor.
+- **Hold left click** to charge a shot toward the cursor (full power after about 0.8 seconds) and release to shoot. Hover over a teammate while holding to pass to them instead. Release on the player with the ball to cancel.
+- **Right-click** burst-dribbles toward the cursor when your selected player has the ball, shaking off pressure at the cost of stamina. Without the ball it slide-tackles. When a teammate has the ball it sends your selected player to the cursor.
 - **Z/X** cycle Balanced, Wide, and Attacking formations; click the formation panel to cycle forward.
-- **P** pauses.
+- **P** pauses. **F3** shows live match statistics.
 - After a goal, click a player card and then an upgrade card.
 
 The match is first to three goals, with a short timer and sudden death if time runs out tied. Players have physical collisions, brief protection after gaining possession, and swept ball contact so quick passes and shots do not skip through players. AI attackers offer width and depth, overlap, make near-post and far-post runs, cross to central runners, dribble into forward space, and use timed sprint bursts. Defenders keep compact cover, pressure the carrier, and shade passing lanes. Goalkeepers patrol within their box and have reduced save reach. The wider goal frame scores as the ball crosses the line; celebrations pause the match before upgrade choices.
+
+## Duels
+
+Defenders close to the ball carrier fill the pressure bar above the carrier. When it is full, the nearest defender wins the ball. Physique makes the bar bigger, Dribble makes it fill slower, and the defender's Tackle makes it fill faster. The marked end of the bar is the tackle zone: a slide that connects there always wins the ball, and an earlier one leaves the slider on the ground for a second. Tackle also makes that zone bigger.
+
+## Diagnostics
+
+Every finished match adds a line to `diagnostics.csv` in the folder the game was started from. To measure computer-against-computer matches without opening a window:
+
+```powershell
+cargo run --release -- --diagnose 100
+```
+
+This prints averages per match and adds one line per match to the same file. Match 1 always uses the same random numbers, and so on, so two versions of the game can be compared fairly. The numbers that decide where computer players go are in `Weights` in `src/ai.rs`, one set per team.
+
+- `central_goals`, `central_shots`: taken in line with the penalty box rather than from out wide.
+- `crosses`: passes from a wide attacking position to a teammate in front of goal.
+- `spacing_px`: average distance to the nearest teammate. Low means clumped.
+- `crowded_pct`: share of the match with five or more outfield players near the ball.
+- `corner_seconds`, `longest_hold`: show players getting stuck.
 
 ## Player stats
 
@@ -48,6 +68,8 @@ The display label uses four numeric components: `five_a_side_roguelite_1.MAJOR.M
 
 - `src/main.rs` holds shared game data and the application loop.
 - `src/ai.rs` handles player movement, roles, defensive cover, passing, and goalkeepers.
+- `src/duel.rs` handles the pressure bar and slide tackles.
+- `src/diagnostics.rs` collects match statistics.
 - `src/controls.rs` handles mouse and keyboard input.
 - `src/gameplay.rs` updates the match, ball, saves, and goal celebrations.
 - `src/render.rs` draws the pitch, players, HUD, effects, and upgrade screens.

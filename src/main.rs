@@ -1,5 +1,7 @@
 mod ai;
 mod controls;
+mod diagnostics;
+mod duel;
 mod gameplay;
 mod render;
 mod upgrades;
@@ -50,6 +52,10 @@ impl Side {
         } else {
             Side::Home
         }
+    }
+    // Direction of attack along x.
+    fn sign(self) -> f32 {
+        if self == Side::Home { 1.0 } else { -1.0 }
     }
     fn idx(self) -> usize {
         if self == Side::Home { 0 } else { 1 }
@@ -188,6 +194,13 @@ struct Player {
     dive_timer: f32,
     dive_cooldown: f32,
     upgrade_marks: Vec<UpgradeStat>,
+    // Down after a missed slide or a lost duel.
+    stun_timer: f32,
+    // Chosen support position, kept for a moment so runs look deliberate.
+    run_target: Vec2,
+    run_timer: f32,
+    // Opponent this defender is responsible for.
+    mark: Option<usize>,
 }
 
 impl Player {
@@ -247,6 +260,10 @@ impl Player {
             dive_timer: 0.,
             dive_cooldown: 0.,
             upgrade_marks: Vec::new(),
+            stun_timer: 0.,
+            run_target: Vec2::ZERO,
+            run_timer: 0.,
+            mark: None,
         }
     }
 
@@ -270,6 +287,9 @@ struct Ball {
     last_side: Side,
     curve: f32,
     aim_target: Option<usize>,
+    kicker: Option<usize>,
+    kick_pos: Vec2,
+    is_cross: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -356,8 +376,7 @@ struct Game {
     cards: Vec<Upgrade>,
     pending_target: Option<usize>,
     aim: bool,
-    drag_start: Vec2,
-    aim_origin: Vec2,
+    charge: f32,
     hover_candidate: Option<usize>,
     hover_time: f32,
     hovered_receiver: Option<usize>,
@@ -374,6 +393,16 @@ struct Game {
     possession_note: String,
     possession_note_timer: f32,
     quick_switch_mode: QuickSwitchMode,
+    // Fill of the carrier's pressure bar.
+    pressure: f32,
+    hold_time: f32,
+    corner_time: f32,
+    weights: [ai::Weights; 2],
+    // Both teams are played by the computer.
+    autoplay: bool,
+    stats: diagnostics::MatchStats,
+    show_stats: bool,
+    stats_saved: bool,
 }
 
 impl Game {
@@ -550,6 +579,9 @@ impl Game {
                 last_side: Side::Home,
                 curve: 0.,
                 aim_target: None,
+                kicker: None,
+                kick_pos: Vec2::ZERO,
+                is_cross: false,
             },
             selected: 0,
             formation: 0,
@@ -561,8 +593,7 @@ impl Game {
             cards: Vec::new(),
             pending_target: None,
             aim: false,
-            drag_start: Vec2::ZERO,
-            aim_origin: Vec2::ZERO,
+            charge: 0.,
             hover_candidate: None,
             hover_time: 0.,
             hovered_receiver: None,
@@ -579,6 +610,14 @@ impl Game {
             possession_note: String::new(),
             possession_note_timer: 0.,
             quick_switch_mode: QuickSwitchMode::Ball,
+            pressure: 0.,
+            hold_time: 0.,
+            corner_time: 0.,
+            weights: [ai::Weights::default(); 2],
+            autoplay: false,
+            stats: Default::default(),
+            show_stats: false,
+            stats_saved: false,
         }
     }
 
@@ -604,6 +643,45 @@ impl Game {
         self.possession_grace = 0.0;
         self.grace_carrier = None;
         self.celebration_timer = 0.0;
+        self.pressure = 0.0;
+        self.hold_time = 0.0;
+        self.corner_time = 0.0;
+    }
+
+    // How full the carrier's pressure bar is, from 0 to 1.
+    fn strain(&self) -> f32 {
+        self.ball.carrier.map_or(0.0, |c| {
+            self.pressure / duel::max_pressure(&self.players[c])
+        })
+    }
+
+    fn kick(&mut self, i: usize, velocity: Vec2, shot: bool, target: Option<usize>) {
+        let is_cross = target.is_some_and(|t| ai::is_cross_option(self, i, t));
+        let p = &mut self.players[i];
+        let direction = ai::nrm(velocity);
+        p.kick_timer = 0.28;
+        p.facing = direction;
+        let team = &mut self.stats.teams[p.side.idx()];
+        if shot {
+            team.shots += 1;
+            team.central_shots += diagnostics::is_central(p.pos) as u32;
+        } else {
+            team.passes += 1;
+            team.crosses += is_cross as u32;
+        }
+        self.ball = Ball {
+            pos: p.pos + direction * (PLAYER_R + BALL_R + 2.0),
+            vel: velocity,
+            carrier: None,
+            is_shot: shot,
+            keeper_checked: false,
+            last_side: p.side,
+            curve: if shot { p.shot_curve } else { p.pass_curve },
+            aim_target: target,
+            kicker: Some(i),
+            kick_pos: p.pos,
+            is_cross,
+        };
     }
 
     fn toast(&mut self, text: &str) {
@@ -670,6 +748,15 @@ impl Game {
             return;
         }
         let side = self.players[player].side;
+        let from_teammate = self.ball.last_side == side && self.ball.kicker != Some(player);
+        if self.ball.carrier.is_none() && self.ball.aim_target.is_some() && from_teammate {
+            let team = &mut self.stats.teams[side.idx()];
+            team.passes_done += 1;
+            team.crosses_done += self.ball.is_cross as u32;
+        }
+        self.pressure = 0.0;
+        self.hold_time = 0.0;
+        self.corner_time = 0.0;
         let old_side = self
             .ball
             .carrier
@@ -775,11 +862,22 @@ fn place_players(players: &mut [Player], w: f32, h: f32) {
         p.kick_timer = 0.0;
         p.dive_timer = 0.0;
         p.dive_cooldown = 0.0;
+        p.stun_timer = 0.0;
+        p.run_timer = 0.0;
+        p.mark = None;
     }
 }
 
-#[macroquad::main(window_conf)]
-async fn main() {
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--diagnose") {
+        let count = args.get(2).and_then(|n| n.parse().ok()).unwrap_or(10);
+        return diagnostics::run(count);
+    }
+    macroquad::Window::from_config(window_conf(), play());
+}
+
+async fn play() {
     macroquad::rand::srand(macroquad::miniquad::date::now() as u64);
     let mut game = Game::new(W, H);
     game.reset_kickoff(W, H, Side::Home);
@@ -800,9 +898,17 @@ async fn main() {
         // A gentler match tempo leaves room to read runs, passes, and the mouse aim cue.
         let dt = get_frame_time().min(0.04) * 0.66;
         if !render::handle_phase_click(&mut game, W, H) {
-            controls::handle_inputs(&mut game, W, H, dt);
+            controls::handle_inputs(&mut game, dt);
             let (movement, sprint) = controls::movement_input();
             gameplay::update_game(&mut game, movement, sprint, dt, W, H);
+        }
+
+        if game.phase == Phase::Finished && !game.stats_saved {
+            game.stats_saved = true;
+            diagnostics::save("played", &[game.stats]);
+        }
+        if is_key_pressed(KeyCode::F3) {
+            game.show_stats = !game.show_stats;
         }
 
         render::draw_game(&game);

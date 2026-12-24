@@ -1,5 +1,7 @@
 use super::*;
 use crate::ai::nrm;
+use crate::diagnostics::report;
+use crate::duel::{max_pressure, pressers, tackle_zone};
 use crate::upgrades::{upgrade_apply, upgrade_target};
 
 // Each layout is defined once and used for both drawing and clicking.
@@ -193,6 +195,115 @@ fn draw_upgrade_marks(p: &Player, center: Vec2, radius: f32) {
     }
 }
 
+// Drawn before the body, so only the lower legs and feet show around its edge.
+fn draw_legs(p: &Player, idx: usize, center: Vec2, r: f32, has_ball: bool) {
+    let time = get_time() as f32;
+    let speed = p.vel.length();
+    let heading = if speed > 12.0 { nrm(p.vel) } else { p.facing };
+    let tempo = if p.is_sprinting { 22.0 } else { 15.0 };
+    let touching_ball = has_ball && p.dribble_cooldown > 0.55;
+    for leg in [-1.0_f32, 1.0] {
+        let hip = center + vec2(leg * r * 0.36, r * 0.45);
+        let foot = if p.slide_timer > 0.0 {
+            center + p.slide_dir * r * 1.5 + p.slide_dir.perp() * leg * r * 0.28
+        } else if p.kick_timer > 0.0 && leg > 0.0 {
+            // Swing through the ball, then come back under the body.
+            let swing = (p.kick_timer / 0.28 * std::f32::consts::PI).sin();
+            center + vec2(leg * r * 0.36, r * 1.34).lerp(p.facing * r * 1.5, swing)
+        } else {
+            let phase = time * tempo + idx as f32 * 1.7 + leg * std::f32::consts::FRAC_PI_2;
+            let (stride, lift) = if speed > 12.0 || touching_ball {
+                (phase.sin() * r * 0.42, phase.cos().max(0.0) * r * 0.20)
+            } else {
+                (0.0, 0.0)
+            };
+            center + vec2(leg * r * 0.36, r * 1.34 - lift) + heading * stride * vec2(1.0, 0.45)
+        };
+        draw_line(
+            hip.x,
+            hip.y,
+            foot.x,
+            foot.y,
+            6.0,
+            Color::from_rgba(20, 29, 31, 255),
+        );
+        let shoe = Color::from_rgba(244, 239, 217, 255);
+        draw_ellipse(foot.x, foot.y, 6.2, 4.2, 0.0, shoe);
+    }
+}
+
+// The carrier's pressure bar. Its length is their strength, and the marked end is
+// the tackle zone of the defender that matters: yours, or the closest opponent.
+fn draw_pressure_bar(game: &Game) {
+    let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].keeper) else {
+        return;
+    };
+    let near = pressers(game, c);
+    if near.is_empty() && game.pressure <= 0.0 {
+        return;
+    }
+    let p = &game.players[c];
+    let defending = p.side == Side::Away;
+    let defender = if defending {
+        Some(game.selected)
+    } else {
+        near.first().map(|(i, _)| *i)
+    };
+    let strain = game.strain().min(1.0);
+    let width = 0.62 * max_pressure(p);
+    let (x, y) = (p.pos.x - width * 0.5, p.pos.y - PLAYER_R - 22.0);
+    draw_rectangle(
+        x - 2.0,
+        y - 2.0,
+        width + 4.0,
+        11.0,
+        Color::from_rgba(8, 18, 20, 235),
+    );
+    let fill = if strain < 0.4 {
+        Color::from_rgba(126, 222, 128, 255)
+    } else if strain < 0.7 {
+        Color::from_rgba(250, 206, 92, 255)
+    } else {
+        Color::from_rgba(255, 98, 84, 255)
+    };
+    let zone = defender.map(|d| tackle_zone(&game.players[d]));
+    if let Some(zone) = zone {
+        let zone_color = Color::from_rgba(255, 98, 84, 95);
+        draw_rectangle(x + width * zone, y, width * (1.0 - zone), 7.0, zone_color);
+    }
+    draw_rectangle(x, y, width * strain, 7.0, fill);
+    if let Some(zone) = zone {
+        let zone_x = x + width * zone;
+        draw_line(zone_x, y - 3.0, zone_x, y + 10.0, 2.0, WHITE);
+        if defending && strain >= zone && near.iter().any(|(i, _)| *i == game.selected) {
+            let label = "SLIDE!";
+            let m = measure_text(label, None, 14, 1.0);
+            draw_text(label, p.pos.x - m.width * 0.5, y - 7.0, 14.0, WHITE);
+        }
+    }
+}
+
+fn draw_stats(game: &Game) {
+    let area = Rect::new(16.0, 186.0, 270.0, 330.0);
+    draw_rectangle(
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        Color::from_rgba(8, 18, 20, 225),
+    );
+    for (row, line) in report(&[game.stats]).lines().enumerate() {
+        let y = area.y + 22.0 + row as f32 * 17.0;
+        draw_text(
+            line,
+            area.x + 10.0,
+            y,
+            15.0,
+            Color::from_rgba(214, 232, 220, 255),
+        );
+    }
+}
+
 fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) {
     let time = get_time() as f32;
     let bob = if p.vel.length() > 15.0 {
@@ -231,57 +342,17 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
         r + 1.,
         Color::from_rgba(5, 22, 18, 95),
     );
+    draw_legs(p, idx, vec2(p.pos.x, y), r, carrier == Some(idx));
     draw_circle(p.pos.x, y, r, color);
-    // Draw legs over the body and extend the feet beyond its silhouette so they remain visible.
-    let leg_color = Color::from_rgba(20, 29, 31, 255);
-    let shoe_dir = if p.facing.x.abs() > 0.16 {
-        p.facing.x.signum()
-    } else if p.side == Side::Home {
-        1.0
-    } else {
-        -1.0
-    };
-    let running = p.vel.length() > 12.0;
-    let phase = time * if p.is_sprinting { 25.0 } else { 17.0 } + idx as f32 * 1.7;
-    let dribbling = carrier == Some(idx) && p.dribble_cooldown > 0.55;
-    for leg in [-1.0_f32, 1.0] {
-        let hip = vec2(p.pos.x + leg * r * 0.25, y + r * 0.45);
-        let stride = (phase + if leg > 0.0 { 0.0 } else { std::f32::consts::PI }).sin();
-        let foot = if p.slide_timer > 0.0 {
-            hip + vec2(shoe_dir * r * 0.28, r * 0.8)
-        } else if p.kick_timer > 0.0 {
-            hip + vec2(
-                shoe_dir * r * 0.35,
-                r * (0.65 + (1.0 - p.kick_timer / 0.42).clamp(0.0, 1.0) * 0.72),
-            )
-        } else if dribbling {
-            hip + vec2(
-                shoe_dir * r * (0.3 + (time * 18.0 + leg).sin().abs() * 0.25),
-                r * (0.65 + (time * 18.0 + leg).sin().abs() * 0.42),
-            )
-        } else {
-            hip + vec2(
-                shoe_dir * r * 0.28,
-                r * (0.82 + stride * if running { 0.55 } else { 0.06 }),
-            )
-        };
-        draw_line(
-            hip.x,
-            hip.y,
-            foot.x,
-            foot.y,
-            8.0,
-            Color::from_rgba(235, 224, 193, 255),
-        );
-        draw_line(hip.x, hip.y, foot.x, foot.y, 5.4, leg_color);
-        draw_ellipse(
-            foot.x,
-            foot.y,
-            7.0,
-            4.8,
-            0.0,
-            Color::from_rgba(244, 239, 217, 255),
-        );
+    if p.stun_timer > 0.0 {
+        for star in 0..3 {
+            let angle = time * 5.0 + star as f32 * std::f32::consts::TAU / 3.0;
+            let spot = vec2(
+                p.pos.x + angle.cos() * r * 0.9,
+                y - r - 5.0 + angle.sin() * 4.0,
+            );
+            draw_circle(spot.x, spot.y, 2.6, Color::from_rgba(255, 226, 122, 255));
+        }
     }
     draw_circle_lines(p.pos.x, y, r, 3.0, team_color(p.side));
     draw_circle_lines(
@@ -526,7 +597,7 @@ fn draw_hud(game: &Game, w: f32) {
         Color::from_rgba(231, 242, 222, 235),
     );
     draw_text(
-        "PULL BACK FROM BALL TO SHOOT OR HOVER A TEAMMATE TO PASS  ·  RIGHT-CLICK SLIDE  ·  Z / X FORMATION  ·  P PAUSE",
+        "HOLD LEFT CLICK TO CHARGE A SHOT, OR HOVER A TEAMMATE TO PASS  ·  RIGHT CLICK SLIDES (WAIT FOR THE TACKLE ZONE)  ·  Z / X FORMATION  ·  P PAUSE  ·  F3 STATS",
         18.,
         bottom - 5.,
         10.5,
@@ -534,135 +605,82 @@ fn draw_hud(game: &Game, w: f32) {
     );
 }
 
+fn draw_arrow(from: Vec2, to: Vec2, width: f32, head: f32, color: Color) {
+    let dir = nrm(to - from);
+    let start = from + dir * (PLAYER_R + 4.0);
+    let end = from + dir * from.distance(to).max(60.0);
+    let neck = end - dir * head;
+    draw_line(start.x, start.y, neck.x, neck.y, width, color);
+    let side = dir.perp() * head * 0.48;
+    draw_triangle(end, neck + side, neck - side, color);
+}
+
 fn draw_aim(game: &Game) {
     let cursor = cursor_on_pitch();
-    let selected = &game.players[game.selected];
-    let (start, target, receiver, color, active) = if game.aim {
-        let receiver = game.hovered_receiver;
-        let pull = game.drag_start - cursor;
-        (
-            game.aim_origin,
-            receiver.map(|i| game.players[i].pos).unwrap_or_else(|| {
-                let direction = if pull.length_squared() > 16.0 {
-                    nrm(pull)
-                } else {
-                    nrm(game.players[game.ball.carrier.unwrap_or(game.selected)].facing)
-                };
-                game.aim_origin + direction * pull.length().max(65.0)
-            }),
-            receiver,
-            if receiver.is_some() {
-                Color::from_rgba(123, 255, 184, 245)
-            } else {
-                Color::from_rgba(255, 224, 118, 240)
-            },
-            true,
-        )
-    } else if selected.slide_timer > 0.0 {
-        (
-            selected.pos,
-            selected.pos + selected.slide_dir * 150.0,
-            None,
-            Color::from_rgba(255, 245, 188, 245),
-            true,
-        )
-    } else if selected.dribble_timer > 0.0 {
-        (
-            selected.pos,
-            selected.pos + selected.dribble_dir * 135.0,
-            None,
-            Color::from_rgba(150, 238, 255, 245),
-            true,
-        )
-    } else {
-        (
-            selected.pos,
-            cursor,
-            None,
-            Color::from_rgba(240, 250, 238, 115),
-            false,
-        )
+    let Some(carrier) = game.ball.carrier.filter(|_| game.aim) else {
+        let p = &game.players[game.selected];
+        let (dir, length, color) = if p.slide_timer > 0.0 {
+            (p.slide_dir, 150.0, Color::from_rgba(255, 245, 188, 245))
+        } else if p.dribble_timer > 0.0 {
+            (p.dribble_dir, 135.0, Color::from_rgba(150, 238, 255, 245))
+        } else {
+            (
+                nrm(cursor - p.pos),
+                92.0,
+                Color::from_rgba(240, 250, 238, 115),
+            )
+        };
+        draw_arrow(p.pos, p.pos + dir * length, 2.5, 15.0, color);
+        return;
     };
-    let delta = target - start;
-    let dir = nrm(delta);
-    let end = start
-        + dir
-            * if active {
-                (delta.length() * 0.8).clamp(52., 300.)
-            } else {
-                92.0
-            };
-    draw_line(
-        start.x,
-        start.y,
-        end.x,
-        end.y,
-        if active { 4.0 } else { 2.5 },
+    let from = game.players[carrier].pos;
+    let Some(i) = game.hovered_receiver else {
+        // From pale yellow to red as the shot charges.
+        let charge = game.charge;
+        let color = Color::new(1.0, 0.92 - 0.52 * charge, 0.52 - 0.24 * charge, 0.95);
+        draw_arrow(from, cursor, 3.0 + 3.0 * charge, 19.0, color);
+        let back = Color::from_rgba(10, 20, 22, 210);
+        draw_rectangle(from.x - 32.0, from.y + 34.0, 64.0, 7.0, back);
+        draw_rectangle(from.x - 32.0, from.y + 34.0, 64.0 * charge, 7.0, color);
+        return;
+    };
+    let color = Color::from_rgba(123, 255, 184, 245);
+    let center = game.players[i].pos;
+    draw_arrow(from, center - nrm(center - from) * 34.0, 4.0, 19.0, color);
+    let phase = get_time() as f32 * 4.5;
+    for arc in 0..2 {
+        let radius = 29.0 + arc as f32 * 5.0;
+        let start = phase + arc as f32 * std::f32::consts::PI;
+        let segments = 16;
+        for segment in 0..segments {
+            let a = start + std::f32::consts::PI * segment as f32 / segments as f32;
+            let b = start + std::f32::consts::PI * (segment + 1) as f32 / segments as f32;
+            draw_line(
+                center.x + a.cos() * radius,
+                center.y + a.sin() * radius,
+                center.x + b.cos() * radius,
+                center.y + b.sin() * radius,
+                1.7,
+                color,
+            );
+        }
+    }
+    let label = format!("PASS TO {}", game.players[i].name.to_uppercase());
+    let m = measure_text(&label, None, 14, 1.0);
+    draw_rectangle(
+        center.x - m.width * 0.5 - 9.0,
+        center.y - 57.0,
+        m.width + 18.0,
+        24.0,
+        Color::from_rgba(11, 34, 30, 230),
+    );
+    draw_text(
+        &label,
+        center.x - m.width * 0.5,
+        center.y - 40.0,
+        14.0,
         color,
     );
-    let side = vec2(-dir.y, dir.x) * if active { 9.0 } else { 7.0 };
-    draw_triangle(end, end - dir * 19. + side, end - dir * 19. - side, color);
-    if !active {
-        draw_circle(end.x, end.y, 3.0, color);
-        return;
-    }
-    if !game.aim {
-        return;
-    }
-    let power = (cursor.distance(game.drag_start) / 300.).clamp(0., 1.);
-    draw_rectangle(
-        start.x - 32.,
-        start.y + 22.,
-        64.,
-        6.,
-        Color::from_rgba(10, 20, 22, 210),
-    );
-    draw_rectangle(start.x - 32., start.y + 22., 64. * power, 6., color);
-    if let Some(i) = receiver {
-        let center = game.players[i].pos;
-        let phase = get_time() as f32 * 4.5;
-        for arc in 0..2 {
-            let radius = 29.0 + arc as f32 * 5.0;
-            let start = phase + arc as f32 * std::f32::consts::PI;
-            let segments = 16;
-            for segment in 0..segments {
-                let a = start + std::f32::consts::PI * segment as f32 / segments as f32;
-                let b = start + std::f32::consts::PI * (segment + 1) as f32 / segments as f32;
-                draw_line(
-                    center.x + a.cos() * radius,
-                    center.y + a.sin() * radius,
-                    center.x + b.cos() * radius,
-                    center.y + b.sin() * radius,
-                    1.7,
-                    color,
-                );
-            }
-        }
-        let label = format!("PASS  →  {}", game.players[i].name.to_uppercase());
-        let m = measure_text(&label, None, 14, 1.0);
-        draw_rectangle(
-            center.x - m.width * 0.5 - 9.0,
-            center.y - 57.0,
-            m.width + 18.0,
-            24.0,
-            Color::from_rgba(11, 34, 30, 230),
-        );
-        draw_text(
-            &label,
-            center.x - m.width * 0.5,
-            center.y - 40.0,
-            14.0,
-            color,
-        );
-    } else {
-        draw_text(
-            "SHOT",
-            end.x + 8.0,
-            end.y - 8.0,
-            13.0,
-            Color::from_rgba(255, 243, 197, 255),
-        );
-    }
 }
 
 fn draw_effects(game: &Game) {
@@ -1231,6 +1249,10 @@ pub(super) fn draw_game(game: &Game) {
     draw_toast(game, w, h);
     if game.phase != Phase::GoalCelebration {
         draw_effects(game);
+        draw_pressure_bar(game);
+    }
+    if game.show_stats {
+        draw_stats(game);
     }
     if game.paused {
         overlay();

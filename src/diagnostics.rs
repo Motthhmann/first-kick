@@ -1,0 +1,213 @@
+//! Match statistics: collected in every match, shown with F3, saved to a CSV
+//! file, and gathered without a window by `--diagnose N`.
+use super::*;
+use std::fmt::Write as _;
+use std::io::Write as _;
+
+pub(super) const CSV_FILE: &str = "diagnostics.csv";
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct TeamStats {
+    pub(super) goals: u32,
+    pub(super) central_goals: u32,
+    pub(super) shots: u32,
+    pub(super) central_shots: u32,
+    pub(super) passes: u32,
+    pub(super) passes_done: u32,
+    pub(super) crosses: u32,
+    pub(super) crosses_done: u32,
+    pub(super) slides: u32,
+    pub(super) slides_won: u32,
+    pub(super) pressure_wins: u32,
+    pub(super) possession: f32,
+    pub(super) corner_time: f32,
+    pub(super) longest_hold: f32,
+    // Sum over time of the average distance to the nearest teammate.
+    spacing_time: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct MatchStats {
+    pub(super) teams: [TeamStats; 2],
+    pub(super) seconds: f32,
+    // Time with five or more of the eight outfield players close to the ball.
+    pub(super) crowded: f32,
+}
+
+// Every number in the report and the CSV comes from this one list.
+type Metric = (&'static str, fn(&TeamStats, f32) -> f32);
+const METRICS: [Metric; 15] = [
+    ("goals", |t, _| t.goals as f32),
+    ("central_goals", |t, _| t.central_goals as f32),
+    ("shots", |t, _| t.shots as f32),
+    ("central_shots", |t, _| t.central_shots as f32),
+    ("passes", |t, _| t.passes as f32),
+    ("passes_done", |t, _| t.passes_done as f32),
+    ("crosses", |t, _| t.crosses as f32),
+    ("crosses_done", |t, _| t.crosses_done as f32),
+    ("slides", |t, _| t.slides as f32),
+    ("slides_won", |t, _| t.slides_won as f32),
+    ("pressure_wins", |t, _| t.pressure_wins as f32),
+    ("possession_pct", |t, s| 100.0 * t.possession / s),
+    ("corner_seconds", |t, _| t.corner_time),
+    ("longest_hold", |t, _| t.longest_hold),
+    ("spacing_px", |t, s| t.spacing_time / s),
+];
+
+/// Central means in line with the penalty box, not out toward the touchline.
+pub(super) fn is_central(pos: Vec2) -> bool {
+    (pos.y - H * 0.5).abs() < (H - 68.0) * 0.215
+}
+
+pub(super) fn sample(game: &mut Game, dt: f32) {
+    let near_ball = game
+        .players
+        .iter()
+        .filter(|p| !p.keeper && p.pos.distance(game.ball.pos) < 150.0)
+        .count();
+    game.stats.seconds += dt;
+    if near_ball >= 5 {
+        game.stats.crowded += dt;
+    }
+    for side in [Side::Home, Side::Away] {
+        let team: Vec<Vec2> = game
+            .players
+            .iter()
+            .filter(|p| p.side == side && !p.keeper)
+            .map(|p| p.pos)
+            .collect();
+        let nearest_total: f32 = (0..team.len())
+            .map(|i| {
+                (0..team.len())
+                    .filter(|j| *j != i)
+                    .map(|j| team[i].distance(team[j]))
+                    .fold(f32::MAX, f32::min)
+            })
+            .sum();
+        game.stats.teams[side.idx()].spacing_time += nearest_total / team.len() as f32 * dt;
+    }
+    if let Some(c) = game.ball.carrier {
+        let team = &mut game.stats.teams[game.players[c].side.idx()];
+        team.possession += dt;
+        team.longest_hold = team.longest_hold.max(game.hold_time);
+        if game.corner_time > 0.0 {
+            team.corner_time += dt;
+        }
+    }
+}
+
+/// Averages per match, as an aligned table.
+pub(super) fn report(matches: &[MatchStats]) -> String {
+    let count = matches.len().max(1) as f32;
+    let average =
+        |value: &dyn Fn(&MatchStats) -> f32| matches.iter().map(value).sum::<f32>() / count;
+    let mut out = format!("{:<16}{:>8}{:>8}\n", "per match", "HOME", "AWAY");
+    for (name, metric) in METRICS {
+        let of = |side: usize| average(&|m| metric(&m.teams[side], m.seconds.max(0.01)));
+        let _ = writeln!(out, "{:<16}{:>8.1}{:>8.1}", name, of(0), of(1));
+    }
+    let crowded = average(&|m| 100.0 * m.crowded / m.seconds.max(0.01));
+    let _ = writeln!(
+        out,
+        "{:<16}{:>8.1}",
+        "match_seconds",
+        average(&|m| m.seconds)
+    );
+    let _ = writeln!(out, "{:<16}{:>8.1}", "crowded_pct", crowded);
+    out
+}
+
+fn csv_header() -> String {
+    let mut out = String::from("version,source,match_seconds,crowded_pct");
+    for side in ["home", "away"] {
+        for (name, _) in METRICS {
+            let _ = write!(out, ",{side}_{name}");
+        }
+    }
+    out
+}
+
+fn csv_row(source: &str, m: &MatchStats) -> String {
+    let seconds = m.seconds.max(0.01);
+    let mut out = format!(
+        "{},{source},{:.1},{:.1}",
+        env!("CARGO_PKG_VERSION"),
+        m.seconds,
+        100.0 * m.crowded / seconds
+    );
+    for team in &m.teams {
+        for (_, metric) in METRICS {
+            let _ = write!(out, ",{:.2}", metric(team, seconds));
+        }
+    }
+    out
+}
+
+/// Adds one line per match. A failed write is reported but never stops the game.
+pub(super) fn save(source: &str, matches: &[MatchStats]) {
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(CSV_FILE)?;
+        if file.metadata()?.len() == 0 {
+            writeln!(file, "{}", csv_header())?;
+        }
+        for m in matches {
+            writeln!(file, "{}", csv_row(source, m))?;
+        }
+        Ok(())
+    };
+    if let Err(error) = write() {
+        eprintln!("could not write {CSV_FILE}: {error}");
+    }
+}
+
+/// Plays one computer-against-computer match with no upgrades and no window.
+pub(super) fn play_match(seed: u64) -> MatchStats {
+    macroquad::rand::srand(seed);
+    let mut game = Game::new(W, H);
+    game.autoplay = true;
+    let first = if seed.is_multiple_of(2) {
+        Side::Home
+    } else {
+        Side::Away
+    };
+    game.reset_kickoff(W, H, first);
+    // The cap ends a sudden death that nobody wins.
+    while game.phase != Phase::Finished && game.stats.seconds < 600.0 {
+        if game.phase == Phase::ChoosePlayer {
+            game.phase = Phase::Playing;
+            game.reset_kickoff(W, H, game.kick_side);
+        }
+        gameplay::update_game(&mut game, Vec2::ZERO, false, 0.66 / 60.0, W, H);
+    }
+    game.stats
+}
+
+pub(super) fn run(count: u64) {
+    let matches: Vec<MatchStats> = (1..=count).map(play_match).collect();
+    println!("{count} computer matches\n{}", report(&matches));
+    save("auto", &matches);
+    println!("saved to {CSV_FILE}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_computer_match_finishes_and_is_measured() {
+        let stats = play_match(1);
+        let (home, away) = (stats.teams[0], stats.teams[1]);
+        assert!(stats.seconds > 10.0 && stats.seconds < 600.0);
+        assert!(home.passes + away.passes > 0);
+        assert!(home.possession + away.possession <= stats.seconds);
+        for team in [home, away] {
+            assert!(team.passes_done <= team.passes && team.crosses_done <= team.crosses);
+            assert!(team.slides_won <= team.slides && team.goals <= 3);
+        }
+        let columns = |line: String| line.split(',').count();
+        assert_eq!(columns(csv_header()), columns(csv_row("auto", &stats)));
+    }
+}
