@@ -2,6 +2,7 @@
 //! close; a full bar loses the ball. A slide wins the ball only inside the
 //! tackle zone near the end of the bar, so every duel can be read on screen.
 use super::*;
+use crate::abilities::{on_burst, on_duel};
 use crate::ai::{nrm, player_speed};
 use macroquad::rand::gen_range;
 
@@ -13,12 +14,14 @@ const MISSED_SLIDE_STUN: f32 = 0.66;
 const BURST_COST: f32 = 18.0;
 
 pub(super) fn max_pressure(p: &Player) -> f32 {
-    100.0 + (p.stats.physique - 5.0) * 8.0 + p.retention * 100.0
+    let size = 100.0 + (p.stats.physique - 5.0) * 8.0 + p.retention * 100.0;
+    size * if p.has(Ability::Bulldozer) { 0.7 } else { 1.0 }
 }
 
 /// How full the bar must be, from 0 to 1, before this player's slide wins the ball.
 pub(super) fn tackle_zone(p: &Player) -> f32 {
-    (0.72 - (p.stats.tackle - 5.0) * 0.03 - p.tackle_bonus * 0.4).clamp(0.40, 0.90)
+    let reckless = if p.has(Ability::Reckless) { 0.10 } else { 0.0 };
+    (0.72 - (p.stats.tackle - 5.0) * 0.03 + reckless).clamp(0.40, 0.90)
 }
 
 pub(super) fn press_range(p: &Player) -> f32 {
@@ -28,7 +31,7 @@ pub(super) fn press_range(p: &Player) -> f32 {
 fn fill_rate(defender: &Player, distance: f32) -> f32 {
     let range = press_range(defender);
     let closeness = ((range - distance) / (range - 40.0)).clamp(0.0, 1.0);
-    let strength = 1.0 + (defender.stats.tackle - 5.0) * 0.07 + defender.tackle_bonus * 0.5;
+    let strength = 1.0 + (defender.stats.tackle - 5.0) * 0.07;
     FILL_PER_SECOND * (0.35 + 0.65 * closeness) * strength
 }
 
@@ -48,7 +51,7 @@ pub(super) fn pressers(game: &Game, carrier: usize) -> Vec<(usize, f32)> {
 }
 
 pub(super) fn update_pressure(game: &mut Game, dt: f32) {
-    let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].keeper) else {
+    let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].protected()) else {
         game.pressure = 0.0;
         return;
     };
@@ -75,6 +78,7 @@ pub(super) fn update_pressure(game: &mut Game, dt: f32) {
 
 fn win_ball(game: &mut Game, winner: usize, loser: usize) {
     let spot = game.players[loser].pos;
+    on_duel(game, winner, loser);
     game.set_possession(winner);
     let victim = &mut game.players[loser];
     victim.flash_timer = 0.25;
@@ -95,15 +99,41 @@ fn win_ball(game: &mut Game, winner: usize, loser: usize) {
 pub(super) fn burst_dribble(game: &mut Game, i: usize, direction: Vec2) -> bool {
     let relief = max_pressure(&game.players[i]) * 0.35;
     let p = &mut game.players[i];
-    if p.dribble_cooldown > 0.0 || p.stamina_now < BURST_COST {
+    let cost = BURST_COST * if p.has(Ability::Phantom) { 2.0 } else { 1.0 };
+    if p.dribble_cooldown > 0.0 || p.stamina_now < cost {
         return false;
     }
-    p.stamina_now -= BURST_COST;
+    p.stamina_now -= cost;
     p.dribble_timer = 0.34;
     p.dribble_cooldown = 0.82;
     p.dribble_dir = direction;
     game.pressure = (game.pressure - relief).max(0.0);
     game.spark_burst(game.players[i].pos, Color::from_rgba(175, 242, 255, 230), 7);
+    on_burst(game, i, direction);
+    true
+}
+
+/// Push the ball ahead and race for it. It suits fast players, and anyone who
+/// gets there first can take the ball.
+pub(super) fn knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
+    let p = &mut game.players[i];
+    if p.dribble_cooldown > 0.0 || p.stamina_now < BURST_COST {
+        return false;
+    }
+    p.stamina_now -= BURST_COST;
+    p.dribble_cooldown = 0.82;
+    p.kick_timer = 0.25;
+    p.facing = direction;
+    game.ball = Ball {
+        pos: p.pos + direction * (PLAYER_R + BALL_R + 2.0),
+        vel: direction * player_speed(p) * 1.95,
+        last_side: p.side,
+        kicker: Some(i),
+        kick_pos: p.pos,
+        ..Default::default()
+    };
+    game.pressure = 0.0;
+    game.stats.teams[game.players[i].side.idx()].knock_ons += 1;
     true
 }
 
@@ -133,7 +163,7 @@ pub(super) fn slide_tackle(game: &mut Game) {
 
 /// Computer defenders usually wait for the tackle zone, and now and then go early.
 pub(super) fn ai_slides(game: &mut Game, controlled: Option<usize>, dt: f32) {
-    let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].keeper) else {
+    let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].protected()) else {
         return;
     };
     let Some((i, _)) = pressers(game, c)
@@ -188,7 +218,7 @@ pub(super) fn resolve_slides(game: &mut Game, dt: f32) {
             continue;
         };
         let victim = &game.players[c];
-        if victim.side == side || victim.keeper {
+        if victim.side == side || victim.protected() {
             continue;
         }
         let contact = pos.distance(victim.pos) < reach;
@@ -202,7 +232,8 @@ pub(super) fn resolve_slides(game: &mut Game, dt: f32) {
                 game.pressure = (game.pressure - 25.0).max(0.0);
             }
             game.players[i].slide_timer = 0.0;
-            game.players[i].stun_timer = MISSED_SLIDE_STUN;
+            let reckless = game.players[i].has(Ability::Reckless);
+            game.players[i].stun_timer = MISSED_SLIDE_STUN * if reckless { 0.5 } else { 1.0 };
             let color = Color::from_rgba(255, 226, 154, 255);
             game.phrase("TOO EARLY!", Some(i), pos, color);
         }
@@ -215,8 +246,8 @@ mod tests {
 
     // Home striker (0) on the ball with the away anchor (8) right beside them.
     fn duel() -> Game {
-        let mut game = Game::new(W, H);
-        game.reset_kickoff(W, H, Side::Home);
+        let mut game = Game::new();
+        game.reset_kickoff(Side::Home);
         for i in (1..9).filter(|i| *i != 4) {
             game.players[i].pos = vec2(60.0 + i as f32 * 40.0, 60.0);
         }

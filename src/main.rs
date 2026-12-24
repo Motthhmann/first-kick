@@ -1,12 +1,16 @@
+mod abilities;
 mod ai;
 mod controls;
 mod diagnostics;
 mod duel;
 mod gameplay;
+mod keeper;
+mod passing;
 mod render;
 mod upgrades;
 mod version;
 
+use abilities::Ability;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 
@@ -15,6 +19,8 @@ const W: f32 = 1280.0;
 const H: f32 = 800.0;
 const PLAYER_R: f32 = 18.0;
 const BALL_R: f32 = 10.5;
+// Matches in a run. Losing any of them ends it.
+const RUN_LENGTH: usize = 6;
 
 // Scale and top-left offset that fit the whole pitch, centred, inside the window.
 fn fit_pitch(window_w: f32, window_h: f32) -> (f32, Vec2) {
@@ -171,7 +177,6 @@ struct Player {
     shot_power: f32,
     control: f32,
     tackle_reach: f32,
-    tackle_bonus: f32,
     retention: f32,
     recovery: f32,
     slide_dir: Vec2,
@@ -201,6 +206,17 @@ struct Player {
     run_timer: f32,
     // Opponent this defender is responsible for.
     mark: Option<usize>,
+    abilities: Vec<Ability>,
+    // Progress of quality 3 abilities toward their evolution.
+    feats: Vec<(Ability, u32)>,
+    // Duels won in a row with Snowball.
+    snowball: f32,
+    // Time left of a free, faster sprint.
+    free_sprint: f32,
+    nutmeg_open: bool,
+    // Push from a Bulldozer, and whether it flattens teammates too.
+    knock: Vec2,
+    knock_spreads: bool,
 }
 
 impl Player {
@@ -237,7 +253,6 @@ impl Player {
             shot_power: 0.,
             control: 0.,
             tackle_reach: 0.,
-            tackle_bonus: 0.,
             retention: 0.,
             recovery: 0.,
             slide_dir: Vec2::ZERO,
@@ -264,12 +279,39 @@ impl Player {
             run_target: Vec2::ZERO,
             run_timer: 0.,
             mark: None,
+            abilities: Vec::new(),
+            feats: Vec::new(),
+            snowball: 0.,
+            free_sprint: 0.,
+            nutmeg_open: false,
+            knock: Vec2::ZERO,
+            knock_spreads: false,
         }
     }
 
     // 1.0 at an average stamina of 5; lower is better.
     fn fatigue(&self) -> f32 {
         1.4 - self.stats.stamina * 0.08
+    }
+
+    // The most this player can curl a kick, in radians.
+    fn max_curl(&self, shot: bool) -> f32 {
+        let degrees = if shot {
+            6.0 + self.stats.shot * 2.0 + self.shot_curve
+        } else {
+            let maestro = if self.has(Ability::Maestro) {
+                25.0
+            } else {
+                0.0
+            };
+            6.0 + self.stats.pass * 2.0 + self.pass_curve + maestro
+        };
+        degrees.min(60.0).to_radians()
+    }
+
+    // A keeper in their own box cannot be pressed or tackled.
+    fn protected(&self) -> bool {
+        self.keeper && keeper::in_own_box(self.side, self.pos)
     }
 
     // Extra shot pace from composure, zero at an average 5.
@@ -283,13 +325,93 @@ struct Ball {
     vel: Vec2,
     carrier: Option<usize>,
     is_shot: bool,
+    // A shot that already slipped past the keeper's fingertips.
     keeper_checked: bool,
+    keeper_reacted: bool,
     last_side: Side,
-    curve: f32,
     aim_target: Option<usize>,
     kicker: Option<usize>,
     kick_pos: Vec2,
+    age: f32,
+    // Where a curled kick is bending to.
+    bend_to: Option<Vec2>,
+    curled: bool,
+    through: bool,
     is_cross: bool,
+    // Knuckleball, and whether the keeper falls for its fake twin.
+    wobble: bool,
+    fools_keeper: bool,
+    slow_motion: bool,
+    banks: bool,
+}
+
+impl Default for Ball {
+    fn default() -> Self {
+        Self {
+            pos: vec2(W, H) * 0.5,
+            vel: Vec2::ZERO,
+            carrier: None,
+            is_shot: false,
+            keeper_checked: false,
+            keeper_reacted: false,
+            last_side: Side::Home,
+            aim_target: None,
+            kicker: None,
+            kick_pos: Vec2::ZERO,
+            age: 0.,
+            bend_to: None,
+            curled: false,
+            through: false,
+            is_cross: false,
+            wobble: false,
+            fools_keeper: false,
+            slow_motion: false,
+            banks: false,
+        }
+    }
+}
+
+struct FakeBall {
+    pos: Vec2,
+    vel: Vec2,
+}
+
+// One kick of the ball, aimed at a place on the pitch.
+struct Kick {
+    to: Vec2,
+    speed: f32,
+    // Angle the ball starts off the straight line before bending back to `to`.
+    bow: f32,
+    shot: bool,
+    full_power: bool,
+    receiver: Option<usize>,
+    through: bool,
+}
+
+impl Kick {
+    fn shot(to: Vec2, speed: f32) -> Self {
+        Self {
+            to,
+            speed,
+            bow: 0.,
+            shot: true,
+            full_power: false,
+            receiver: None,
+            through: false,
+        }
+    }
+
+    fn pass(plan: &passing::PassPlan) -> Self {
+        Self {
+            to: plan.point,
+            speed: plan.speed,
+            bow: plan.bow,
+            shot: false,
+            full_power: false,
+            receiver: Some(plan.receiver),
+            through: plan.through,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -302,45 +424,12 @@ enum UpgradeStat {
     Speed,
     Stamina,
     Vision,
-    Iq,
     Composure,
     Dive,
     Hands,
     Height,
     Agility,
     Reaction,
-}
-
-#[derive(Clone, Copy)]
-enum UpgradeEffect {
-    ShotPower,
-    ShotCurve,
-    PassSpeed,
-    PassCurve,
-    CloseControl,
-    Retention,
-    TackleReach,
-    TackleBonus,
-    Sprint,
-    Recovery,
-    Awareness,
-    Composure,
-    KeeperDive,
-    KeeperHands,
-    KeeperOutlet,
-    KeeperSweep,
-    KeeperReach,
-    KeeperAgility,
-    KeeperRead,
-    KeeperReaction,
-}
-
-#[derive(Clone, Copy)]
-struct Upgrade {
-    title: &'static str,
-    detail: &'static str,
-    stat: UpgradeStat,
-    effect: UpgradeEffect,
 }
 
 struct FloatingPhrase {
@@ -373,7 +462,7 @@ struct Game {
     overtime: bool,
     paused: bool,
     phase: Phase,
-    cards: Vec<Upgrade>,
+    cards: Vec<upgrades::Upgrade>,
     pending_target: Option<usize>,
     aim: bool,
     charge: f32,
@@ -402,11 +491,22 @@ struct Game {
     autoplay: bool,
     stats: diagnostics::MatchStats,
     show_stats: bool,
-    stats_saved: bool,
+    // Statistics of a match that just ended, waiting to be saved.
+    finished: Option<diagnostics::MatchStats>,
+    // Which match of the run this is, from 1.
+    stage: usize,
+    // The next cards are the better pick for winning a match.
+    win_pick: bool,
+    // Where the cursor was when aiming began; moving it from there curls the kick.
+    aim_anchor: Vec2,
+    // Below 1 while Bullet Time slows the match.
+    match_speed: f32,
+    decoys: Vec<abilities::Decoy>,
+    fake_ball: Option<FakeBall>,
 }
 
 impl Game {
-    fn new(w: f32, h: f32) -> Self {
+    fn new() -> Self {
         let mut players = vec![
             Player::new(
                 "Striker",
@@ -567,22 +667,10 @@ impl Game {
                 },
             ),
         ];
-        place_players(&mut players, w, h);
+        place_players(&mut players);
         Self {
             players,
-            ball: Ball {
-                pos: vec2(w * 0.5, h * 0.5),
-                vel: Vec2::ZERO,
-                carrier: None,
-                is_shot: false,
-                keeper_checked: false,
-                last_side: Side::Home,
-                curve: 0.,
-                aim_target: None,
-                kicker: None,
-                kick_pos: Vec2::ZERO,
-                is_cross: false,
-            },
+            ball: Ball::default(),
             selected: 0,
             formation: 0,
             score: [0, 0],
@@ -617,26 +705,32 @@ impl Game {
             autoplay: false,
             stats: Default::default(),
             show_stats: false,
-            stats_saved: false,
+            finished: None,
+            stage: 1,
+            win_pick: false,
+            aim_anchor: Vec2::ZERO,
+            match_speed: 1.,
+            decoys: Vec::new(),
+            fake_ball: None,
         }
     }
 
-    fn reset_kickoff(&mut self, w: f32, h: f32, side: Side) {
-        place_players(&mut self.players, w, h);
+    fn reset_kickoff(&mut self, side: Side) {
+        place_players(&mut self.players);
         let kicker = if side == Side::Home {
             self.selected.min(3)
         } else {
             5
         };
-        self.players[kicker].pos = vec2(w * 0.5, h * 0.5);
-        self.ball.pos = self.players[kicker].pos;
-        self.ball.vel = Vec2::ZERO;
-        self.ball.carrier = Some(kicker);
-        self.ball.is_shot = false;
-        self.ball.keeper_checked = false;
-        self.ball.last_side = side;
-        self.ball.curve = 0.;
-        self.ball.aim_target = None;
+        self.players[kicker].pos = vec2(W, H) * 0.5;
+        self.ball = Ball {
+            carrier: Some(kicker),
+            last_side: side,
+            ..Default::default()
+        };
+        self.decoys.clear();
+        self.fake_ball = None;
+        self.aim = false;
         self.kick_side = side;
         self.hover_candidate = None;
         self.hovered_receiver = None;
@@ -655,33 +749,95 @@ impl Game {
         })
     }
 
-    fn kick(&mut self, i: usize, velocity: Vec2, shot: bool, target: Option<usize>) {
-        let is_cross = target.is_some_and(|t| ai::is_cross_option(self, i, t));
+    fn kick(&mut self, i: usize, kick: Kick) {
+        let is_cross = !kick.shot && ai::is_cross_option(self, i, kick.to);
+        let quick = self.hold_time < 0.6;
+        let knuckles = self.players[i].has(Ability::Knuckleball) && kick.full_power;
+        let chaos = knuckles && self.players[i].has(Ability::ChaosBall);
         let p = &mut self.players[i];
-        let direction = ai::nrm(velocity);
+        let limit = p.max_curl(kick.shot);
+        let bow = if knuckles {
+            0.0
+        } else {
+            kick.bow.clamp(-limit, limit)
+        };
+        let direction = Vec2::from_angle(bow).rotate(ai::nrm(kick.to - p.pos));
+        let mut speed = kick.speed;
+        if kick.shot {
+            if p.has(Ability::Maestro) {
+                speed *= 0.75;
+            }
+            if p.has(Ability::FirstTime) && quick {
+                speed *= 1.25;
+            }
+            if p.has(Ability::TotalFootball) {
+                speed *= 1.2;
+            }
+        } else if p.has(Ability::GiveAndGo) {
+            p.free_sprint = 1.0;
+        }
         p.kick_timer = 0.28;
         p.facing = direction;
+        let curled = bow.abs() > 0.02;
         let team = &mut self.stats.teams[p.side.idx()];
-        if shot {
+        if kick.shot {
             team.shots += 1;
             team.central_shots += diagnostics::is_central(p.pos) as u32;
         } else {
             team.passes += 1;
             team.crosses += is_cross as u32;
+            team.throughs += kick.through as u32;
         }
+        team.curled += curled as u32;
         self.ball = Ball {
             pos: p.pos + direction * (PLAYER_R + BALL_R + 2.0),
-            vel: velocity,
-            carrier: None,
-            is_shot: shot,
-            keeper_checked: false,
+            vel: direction * speed,
+            is_shot: kick.shot,
             last_side: p.side,
-            curve: if shot { p.shot_curve } else { p.pass_curve },
-            aim_target: target,
+            aim_target: kick.receiver,
             kicker: Some(i),
             kick_pos: p.pos,
+            bend_to: curled.then_some(kick.to),
+            curled,
+            through: kick.through,
             is_cross,
+            wobble: knuckles,
+            fools_keeper: chaos && gen_range(0, 2) == 0,
+            slow_motion: kick.shot && self.match_speed < 1.0,
+            banks: p.has(Ability::BankShot),
+            ..Default::default()
         };
+        let boosts = p.has(Ability::Puppeteer);
+        if chaos {
+            let side = if gen_range(0, 2) == 0 { 0.24 } else { -0.24 };
+            self.fake_ball = Some(FakeBall {
+                pos: self.ball.pos,
+                vel: Vec2::from_angle(side).rotate(self.ball.vel),
+            });
+        }
+        if let Some(r) = kick.receiver.filter(|_| boosts) {
+            self.players[r].free_sprint = 0.9;
+        }
+    }
+
+    // A pass has reached someone on `side`: count it for the passer.
+    fn settle_pass(&mut self, side: Side, from_teammate: bool) {
+        let team = &mut self.stats.teams[self.ball.last_side.idx()];
+        if side != self.ball.last_side {
+            team.intercepted += 1;
+        } else if from_teammate {
+            team.passes_done += 1;
+            team.crosses_done += self.ball.is_cross as u32;
+            team.throughs_done += self.ball.through as u32;
+            if let Some(k) = self.ball.kicker {
+                if self.ball.curled {
+                    abilities::add_feat(self, k, Ability::Maestro);
+                }
+                if !keeper::in_own_box(side, self.ball.kick_pos) {
+                    abilities::add_feat(self, k, Ability::RushKeeper);
+                }
+            }
+        }
     }
 
     fn toast(&mut self, text: &str) {
@@ -749,10 +905,8 @@ impl Game {
         }
         let side = self.players[player].side;
         let from_teammate = self.ball.last_side == side && self.ball.kicker != Some(player);
-        if self.ball.carrier.is_none() && self.ball.aim_target.is_some() && from_teammate {
-            let team = &mut self.stats.teams[side.idx()];
-            team.passes_done += 1;
-            team.crosses_done += self.ball.is_cross as u32;
+        if self.ball.carrier.is_none() && self.ball.aim_target.is_some() {
+            self.settle_pass(side, from_teammate);
         }
         self.pressure = 0.0;
         self.hold_time = 0.0;
@@ -766,8 +920,10 @@ impl Game {
         self.ball.last_side = side;
         self.ball.vel = Vec2::ZERO;
         self.ball.is_shot = false;
-        self.ball.keeper_checked = false;
+        self.ball.bend_to = None;
+        self.ball.wobble = false;
         self.ball.aim_target = None;
+        self.fake_ball = None;
         self.possession_grace = 0.72;
         self.grace_carrier = Some(player);
         if old_side != side {
@@ -821,7 +977,7 @@ impl Game {
     }
 }
 
-fn place_players(players: &mut [Player], w: f32, h: f32) {
+fn place_players(players: &mut [Player]) {
     let home = [
         vec2(0.30, 0.50),
         vec2(0.41, 0.35),
@@ -838,7 +994,7 @@ fn place_players(players: &mut [Player], w: f32, h: f32) {
     ];
     for (i, p) in players.iter_mut().enumerate() {
         let q = if i < 5 { home[i] } else { away[i - 5] };
-        p.pos = vec2(w * q.x, h * q.y);
+        p.pos = vec2(W * q.x, H * q.y);
         p.vel = Vec2::ZERO;
         p.move_target = None;
         p.facing = if p.side == Side::Home {
@@ -865,6 +1021,9 @@ fn place_players(players: &mut [Player], w: f32, h: f32) {
         p.stun_timer = 0.0;
         p.run_timer = 0.0;
         p.mark = None;
+        p.free_sprint = 0.0;
+        p.nutmeg_open = false;
+        p.knock = Vec2::ZERO;
     }
 }
 
@@ -879,8 +1038,8 @@ fn main() {
 
 async fn play() {
     macroquad::rand::srand(macroquad::miniquad::date::now() as u64);
-    let mut game = Game::new(W, H);
-    game.reset_kickoff(W, H, Side::Home);
+    let mut game = Game::new();
+    game.reset_kickoff(Side::Home);
     loop {
         let (window_w, window_h) = (screen_width(), screen_height());
         // A minimised window reports about 1x1: hold the match until it is back.
@@ -896,16 +1055,17 @@ async fn play() {
         });
 
         // A gentler match tempo leaves room to read runs, passes, and the mouse aim cue.
-        let dt = get_frame_time().min(0.04) * 0.66;
-        if !render::handle_phase_click(&mut game, W, H) {
-            controls::handle_inputs(&mut game, dt);
+        let real_dt = get_frame_time().min(0.04) * 0.66;
+        if !render::handle_phase_click(&mut game) {
+            controls::handle_inputs(&mut game, real_dt);
+            game.match_speed = abilities::match_speed(&mut game, real_dt);
+            let dt = real_dt * game.match_speed;
             let (movement, sprint) = controls::movement_input();
-            gameplay::update_game(&mut game, movement, sprint, dt, W, H);
+            gameplay::update_game(&mut game, movement, sprint, dt);
         }
 
-        if game.phase == Phase::Finished && !game.stats_saved {
-            game.stats_saved = true;
-            diagnostics::save("played", &[game.stats]);
+        if let Some(stats) = game.finished.take() {
+            diagnostics::save("played", &[stats]);
         }
         if is_key_pressed(KeyCode::F3) {
             game.show_stats = !game.show_stats;

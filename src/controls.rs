@@ -1,6 +1,7 @@
 use super::*;
 use crate::ai::{clamp_pitch, nrm};
-use crate::duel::{burst_dribble, slide_tackle};
+use crate::duel::{burst_dribble, knock_on, slide_tackle};
+use crate::passing::{pass_safety, pass_speed, through_speed};
 use crate::render::{formation_button, switch_button};
 use macroquad::rand::gen_range;
 
@@ -15,35 +16,91 @@ pub(super) fn movement_input() -> (Vec2, bool) {
 // Match time runs at 0.66 speed, so a full charge takes 0.8 real seconds.
 const CHARGE_TIME: f32 = 0.53;
 
-/// Pass to the hovered teammate, or shoot toward the cursor with the charged power.
-pub(super) fn release_aim(game: &mut Game, cursor: Vec2) {
-    let Some(carrier) = game
+// How far the cursor may be pulled from a teammate and still aim their pass.
+const PASS_LEASH: f32 = 280.0;
+
+/// The kick that letting go now would make. Also drives the preview.
+pub(super) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
+    let carrier = game
         .ball
         .carrier
-        .filter(|c| game.players[*c].side == Side::Home)
-    else {
+        .filter(|c| game.players[*c].side == Side::Home)?;
+    let p = &game.players[carrier];
+    if let Some(receiver) = game.hovered_receiver.filter(|i| *i != carrier) {
+        let r = &game.players[receiver];
+        // On the teammate it goes to feet; pulled away from them, into that space.
+        let through = cursor.distance(r.pos) > PLAYER_R * 2.5;
+        let to = if through {
+            clamp_pitch(cursor, PLAYER_R)
+        } else {
+            r.pos + r.vel * 0.25
+        };
+        let speed = if through {
+            through_speed(p, r, to)
+        } else {
+            pass_speed(p, p.pos.distance(to), 240.0)
+        };
+        // Curl it around anyone in the way when that is clearly safer.
+        let safety = |bow: f32| pass_safety(game, carrier, receiver, to, bow, speed);
+        let curl = p.max_curl(false);
+        let mut bow = 0.0;
+        for option in [-curl, curl] {
+            if safety(option) > safety(bow) + 0.1 {
+                bow = option;
+            }
+        }
+        return Some(Kick {
+            to,
+            speed,
+            bow,
+            shot: false,
+            full_power: false,
+            receiver: Some(receiver),
+            through,
+        });
+    }
+    let direction = nrm(cursor - p.pos);
+    let limit = p.max_curl(true);
+    let drift = direction.angle_between(nrm(game.aim_anchor - p.pos));
+    // Small mouse movements are aiming, not curl.
+    let bow = if drift.abs() < 0.09 {
+        0.0
+    } else {
+        drift.clamp(-limit, limit)
+    };
+    let speed = 340.0
+        + game.charge * 300.0
+        + p.stats.shot * 15.0
+        + p.shot_power * 105.0
+        + p.composed_pace();
+    Some(Kick {
+        bow,
+        full_power: game.charge > 0.95,
+        ..Kick::shot(cursor, speed)
+    })
+}
+
+/// Pass to the chosen teammate, or shoot toward the cursor.
+pub(super) fn release_aim(game: &mut Game, cursor: Vec2) {
+    let (Some(kick), Some(carrier)) = (planned_kick(game, cursor), game.ball.carrier) else {
         return;
     };
-    let receiver = game.hovered_receiver.take().filter(|i| *i != carrier);
-    let p = &game.players[carrier];
-    let pos = p.pos;
+    let pos = game.players[carrier].pos;
+    let (receiver, through) = (kick.receiver, kick.through);
+    game.hovered_receiver = None;
+    game.kick(carrier, kick);
     if let Some(receiver) = receiver {
-        let path = game.players[receiver].pos - pos;
-        let power = (path.length() / 300.0).min(1.0);
-        let pace = 225.0 + power * 190.0 + p.stats.pass * 15.0 + p.pass_speed * 100.0;
-        game.kick(carrier, nrm(path) * pace, false, Some(receiver));
-        game.selected = receiver.min(3);
-        let words = ["HERE YOU GO!", "1-2!", "ON THE RUN!", "THREADING IT!"];
+        if receiver < 4 {
+            game.selected = receiver;
+        }
+        let words = if through {
+            ["RUN ONTO IT!", "THREADING IT!", "IN BEHIND!"]
+        } else {
+            ["HERE YOU GO!", "1-2!", "TO FEET!"]
+        };
         game.phrase(words[gen_range(0, words.len())], Some(carrier), pos, WHITE);
         game.spark_burst(pos, Color::from_rgba(151, 235, 255, 240), 5);
     } else {
-        let direction = nrm(cursor - pos);
-        let pace = 340.0
-            + game.charge * 300.0
-            + p.stats.shot * 15.0
-            + p.shot_power * 105.0
-            + p.composed_pace();
-        game.kick(carrier, direction * pace, true, None);
         let words = ["HAVE A GO!", "TOP BINS!", "LET IT FLY!", "WHAT A HIT!"];
         let color = Color::from_rgba(255, 237, 166, 255);
         game.phrase(words[gen_range(0, words.len())], Some(carrier), pos, color);
@@ -53,8 +110,9 @@ pub(super) fn release_aim(game: &mut Game, cursor: Vec2) {
 
 fn teammate_at(game: &Game, cursor: Vec2) -> Option<usize> {
     let distance = |i: usize| game.players[i].pos.distance(cursor);
-    (0..4)
-        .filter(|i| distance(*i) < PLAYER_R * 2.0)
+    // A keeper can be picked out for a pass once they have left their box.
+    (0..5)
+        .filter(|i| !game.players[*i].protected() && distance(*i) < PLAYER_R * 2.0)
         .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
 }
 
@@ -126,7 +184,8 @@ pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
             game.hover_time = 0.0;
             game.hover_candidate = None;
             game.hovered_receiver = None;
-        } else if let Some(i) = teammate_at(game, cursor) {
+            game.aim_anchor = cursor;
+        } else if let Some(i) = teammate_at(game, cursor).filter(|i| *i < 4) {
             game.selected = i;
         }
     }
@@ -138,17 +197,33 @@ pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
         } else {
             game.hover_candidate = candidate;
             game.hover_time = 0.0;
+        }
+        if game.hover_time >= 0.18 && candidate.is_some() {
+            game.hovered_receiver = candidate;
+        }
+        let too_far = |i: &usize| game.players[*i].pos.distance(cursor) > PASS_LEASH;
+        if game.hovered_receiver.as_ref().is_some_and(too_far) {
             game.hovered_receiver = None;
         }
-        if game.hover_time >= 0.18 {
-            game.hovered_receiver = candidate;
+        // Swinging a long way round is choosing a new target, not curling.
+        if let Some(c) = home_carrier {
+            let from = game.players[c].pos;
+            let swing = nrm(cursor - from).angle_between(nrm(game.aim_anchor - from));
+            if swing.abs() > 1.05 {
+                game.aim_anchor = cursor;
+            }
         }
     } else if game.aim {
         game.aim = false;
         // A quick click on a teammate selects them, and letting go on the
         // player with the ball cancels the shot. Anything else is a kick.
         match teammate_at(game, cursor) {
-            Some(i) if game.hovered_receiver.is_none() => game.selected = i,
+            Some(i) if game.hovered_receiver.is_none() || Some(i) == home_carrier => {
+                if i < 4 {
+                    game.selected = i;
+                }
+                game.hovered_receiver = None;
+            }
             _ => release_aim(game, cursor),
         }
     }
@@ -157,7 +232,13 @@ pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
         let i = game.selected;
         if game.ball.carrier == Some(i) {
             let direction = nrm(cursor - game.players[i].pos);
-            if burst_dribble(game, i, direction) {
+            if game.players[i].is_sprinting {
+                if knock_on(game, i, direction) {
+                    game.phrase("CATCH ME!", Some(i), game.players[i].pos, WHITE);
+                } else {
+                    game.toast("Not ready to knock it on yet.");
+                }
+            } else if burst_dribble(game, i, direction) {
                 let player = &mut game.players[i];
                 if player.dribble_chain_timer > 0.0 {
                     player.dribble_chain = player.dribble_chain.saturating_add(1);

@@ -1,7 +1,22 @@
 use super::*;
 use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, update_ai};
 use crate::duel::burst_speed;
+use crate::keeper::arm_reach;
+use crate::passing::{DRAG, intercept};
 use macroquad::rand::gen_range;
+
+// Close the match and return the phase that comes next: a better upgrade pick
+// after a win, or the end of the run.
+fn finish_match(game: &mut Game, winner: Side) -> Phase {
+    game.finished = Some(game.stats);
+    game.winner = Some(winner);
+    if winner == Side::Home && game.stage < RUN_LENGTH {
+        game.win_pick = true;
+        Phase::ChoosePlayer
+    } else {
+        Phase::Finished
+    }
+}
 
 fn score_goal(game: &mut Game, side: Side) {
     game.score[side.idx()] += 1;
@@ -9,6 +24,15 @@ fn score_goal(game: &mut Game, side: Side) {
     let team = &mut game.stats.teams[side.idx()];
     team.goals += 1;
     team.central_goals += (!own_goal && diagnostics::is_central(game.ball.kick_pos)) as u32;
+    team.on_target += (!own_goal && game.ball.is_shot) as u32;
+    if let Some(kicker) = game.ball.kicker.filter(|_| !own_goal) {
+        if game.ball.wobble {
+            abilities::add_feat(game, kicker, Ability::Knuckleball);
+        }
+        if game.ball.slow_motion {
+            abilities::add_feat(game, kicker, Ability::BulletTime);
+        }
+    }
     game.kick_side = side.other();
     game.ball.carrier = None;
     game.ball.vel = Vec2::ZERO;
@@ -22,11 +46,12 @@ fn score_goal(game: &mut Game, side: Side) {
     );
     game.spark_burst(game.ball.pos, Color::from_rgba(255, 229, 111, 255), 28);
     if game.score[side.idx()] >= 3 || game.overtime {
-        game.next_phase = Phase::Finished;
-        game.winner = Some(side);
-    } else {
+        game.next_phase = finish_match(game, side);
+    } else if side == Side::Home {
         game.next_phase = Phase::ChoosePlayer;
-        game.pending_target = None;
+    } else {
+        // Conceding earns no card: straight back to kick-off.
+        game.next_phase = Phase::Playing;
     }
     game.phase = Phase::GoalCelebration;
     game.celebration_timer = 3.8;
@@ -78,6 +103,7 @@ fn update_effects(game: &mut Game, dt: f32) {
     for p in &mut game.players {
         p.flash_timer = (p.flash_timer - dt).max(0.0);
         p.stun_timer = (p.stun_timer - dt).max(0.0);
+        p.free_sprint = (p.free_sprint - dt).max(0.0);
         p.hit_scale = (p.hit_scale - dt * 1.8).max(0.0);
         p.dribble_cooldown = (p.dribble_cooldown - dt).max(0.0);
         p.kick_timer = (p.kick_timer - dt).max(0.0);
@@ -105,22 +131,6 @@ fn swept_circle_contact(start: Vec2, end: Vec2, center: Vec2, radius: f32) -> Op
     (closest.distance(center) <= radius).then_some((t, closest))
 }
 
-// Where a curved ball bends to: the receiver of a pass, or for a shot the nearest
-// point inside the goal mouth. A shot already on target stays straight.
-fn curve_target(game: &Game, w: f32, h: f32) -> Option<Vec2> {
-    let ball = &game.ball;
-    if !ball.is_shot {
-        return ball.aim_target.map(|i| game.players[i].pos);
-    }
-    if ball.vel.x.abs() < 1.0 {
-        return None;
-    }
-    let line = if ball.vel.x > 0.0 { w - 32.0 } else { 32.0 };
-    let y = ball.pos.y + ball.vel.y * (line - ball.pos.x) / ball.vel.x;
-    let half = h * 0.15 - BALL_R * 1.5;
-    Some(vec2(line, y.clamp(h * 0.5 - half, h * 0.5 + half)))
-}
-
 fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: bool, dt: f32) {
     if movement.length_squared() <= 0.01 {
         if let Some(target) = game.players[selected].move_target {
@@ -133,12 +143,22 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: b
     } else {
         game.players[selected].move_target = None;
     }
+    let coming_to_me = game.ball.carrier.is_none() && game.ball.aim_target == Some(selected);
+    if coming_to_me && movement.length_squared() <= 0.01 {
+        // Run onto a pass by yourself unless the player steers.
+        let meet = intercept(game, selected).0;
+        if meet.distance(game.players[selected].pos) > 4.0 {
+            movement = nrm(meet - game.players[selected].pos);
+        }
+    }
     let player = &mut game.players[selected];
     if player.stun_timer > 0.0 {
         player.vel = Vec2::ZERO;
         return;
     }
-    player.is_sprinting = sprint && movement.length_squared() > 0.01 && player.stamina_now > 2.0;
+    let free = player.free_sprint > 0.0;
+    player.is_sprinting =
+        movement.length_squared() > 0.01 && (free || (sprint && player.stamina_now > 2.0));
     if player.slide_timer <= 0.0 && player.dribble_timer > 0.0 {
         player.vel = player.dribble_dir * burst_speed(player);
         player.facing = player.dribble_dir;
@@ -149,7 +169,7 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: b
         player.vel = movement * player_speed(player) * if can_sprint { 1.5 } else { 1. };
         player.facing = movement;
         player.pos = clamp_pitch(player.pos + player.vel * dt, PLAYER_R);
-        if can_sprint {
+        if can_sprint && !free {
             player.stamina_now = (player.stamina_now - 29. * player.fatigue() * dt).max(0.);
         } else {
             player.stamina_now =
@@ -161,7 +181,7 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: b
     }
 }
 
-pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32, w: f32, h: f32) {
+pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32) {
     if game.paused {
         return;
     }
@@ -170,6 +190,9 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
         game.celebration_timer -= dt;
         if game.celebration_timer <= 0.0 {
             game.phase = game.next_phase;
+            if game.phase == Phase::Playing {
+                game.reset_kickoff(game.kick_side);
+            }
         }
         return;
     }
@@ -182,12 +205,12 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
             game.overtime = true;
             game.toast("Sudden death! Next goal wins.");
         } else {
-            game.phase = Phase::Finished;
-            game.winner = Some(if game.score[0] > game.score[1] {
+            let winner = if game.score[0] > game.score[1] {
                 Side::Home
             } else {
                 Side::Away
-            });
+            };
+            game.phase = finish_match(game, winner);
             return;
         }
     }
@@ -204,7 +227,11 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
     diagnostics::sample(game, dt);
     let controlled = (!game.autoplay).then_some(game.selected);
     if let Some(selected) = controlled {
-        move_selected(game, selected, movement, sprint, dt);
+        // Frozen Moment: the player with the ball keeps their own full speed.
+        let p = &game.players[selected];
+        let unfrozen = game.ball.carrier == Some(selected) && p.has(Ability::FrozenMoment);
+        let own_dt = if unfrozen { dt / game.match_speed } else { dt };
+        move_selected(game, selected, movement, sprint, own_dt);
     }
     update_ai(game, dt, controlled);
 
@@ -218,201 +245,143 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
         game.ball.pos = p.pos + nrm(direction) * (PLAYER_R + BALL_R - p.control * 0.25);
         game.ball.vel = p.vel;
     } else {
-        let previous_ball_pos = game.ball.pos;
-        game.ball.pos += game.ball.vel * dt;
-        if game.ball.curve > 0.001 && game.ball.vel.length_squared() > 20. {
-            if let Some(target) = curve_target(game, w, h) {
-                let direction = nrm(game.ball.vel);
-                let turn = (direction.perp_dot(nrm(target - game.ball.pos)) * 8.0).clamp(-1.0, 1.0);
-                game.ball.vel += direction.perp() * turn * game.ball.curve * 6_000. * dt;
-            }
-        }
-        game.ball.vel *= (1. - 0.65 * dt).clamp(0., 1.);
-        game.ball.curve *= (1. - 1.25 * dt).clamp(0., 1.);
-        if game.ball.pos.y < 36. + BALL_R || game.ball.pos.y > h - 36. - BALL_R {
-            game.ball.vel.y *= -0.72;
-            game.ball.pos.y = game.ball.pos.y.clamp(36. + BALL_R, h - 36. - BALL_R);
-        }
-        if game.ball.is_shot && !game.ball.keeper_checked {
-            let keeper_idx = if game.ball.last_side == Side::Home {
-                9
-            } else {
-                4
-            };
-            let keeper_side = game.players[keeper_idx].side;
-            let keeper_pos = game.players[keeper_idx].pos;
-            let toward_goal = (keeper_side == Side::Home && game.ball.vel.x < -1.0)
-                || (keeper_side == Side::Away && game.ball.vel.x > 1.0);
-            let crossed_keeper = if keeper_side == Side::Home {
-                previous_ball_pos.x >= keeper_pos.x && game.ball.pos.x <= keeper_pos.x
-            } else {
-                previous_ball_pos.x <= keeper_pos.x && game.ball.pos.x >= keeper_pos.x
-            };
-            let already_goal_side = if keeper_side == Side::Home {
-                previous_ball_pos.x < keeper_pos.x
-            } else {
-                previous_ball_pos.x > keeper_pos.x
-            };
-            if toward_goal && (crossed_keeper || already_goal_side) {
-                game.ball.keeper_checked = true;
-                let impact_y = if crossed_keeper {
-                    let dx = game.ball.pos.x - previous_ball_pos.x;
-                    let t = if dx.abs() < 0.001 {
-                        0.0
-                    } else {
-                        ((keeper_pos.x - previous_ball_pos.x) / dx).clamp(0.0, 1.0)
-                    };
-                    previous_ball_pos.y + (game.ball.pos.y - previous_ball_pos.y) * t
-                } else {
-                    game.ball.pos.y
-                };
-                let diving = game.players[keeper_idx].dive_timer > 0.0;
-                let reach_y = 10.0
-                    + game.players[keeper_idx].stats.height * 0.62
-                    + game.players[keeper_idx].stats.dive * 0.56
-                    + game.players[keeper_idx].stats.hands * 0.16
-                    + if diving { 9.0 } else { 0.0 };
-                let reach_x = 18.0
-                    + game.players[keeper_idx].stats.agility * 0.52
-                    + if diving { 8.0 } else { 0.0 };
-                let inside_mouth = impact_y > h * 0.34 && impact_y < h * 0.66;
-                let dx = (game.ball.pos.x - keeper_pos.x).abs();
-                let dy = (impact_y - keeper_pos.y).abs();
-                if inside_mouth
-                    && dx < reach_x
-                    && dy < reach_y
-                    && gen_range(0.0, 1.0)
-                        < (0.26
-                            + game.players[keeper_idx].stats.reaction * 0.018
-                            + game.players[keeper_idx].stats.hands * 0.009
-                            + game.players[keeper_idx].stats.dive * 0.008
-                            - game.ball.vel.length() / 5_000.0
-                            + (1.0 - dy / reach_y.max(1.0)) * 0.10)
-                            .clamp(0.14, 0.52)
-                {
-                    let speed = game.ball.vel.length();
-                    game.players[keeper_idx].flash_timer = 0.30;
-                    game.players[keeper_idx].hit_scale = if diving { 0.46 } else { 0.32 };
-                    game.spark_burst(keeper_pos, Color::from_rgba(255, 255, 238, 255), 10);
-                    game.phrase("DENIED!", Some(keeper_idx), keeper_pos, WHITE);
-                    game.ball.is_shot = false;
-                    game.ball.curve = 0.0;
-                    game.ball.aim_target = None;
-                    if gen_range(0.0, 1.0)
-                        < (0.06 + game.players[keeper_idx].stats.hands * 0.018).clamp(0.08, 0.25)
-                    {
-                        game.set_possession(keeper_idx);
-                        game.ball.vel = Vec2::ZERO;
-                        game.toast("The keeper holds it!");
-                    } else {
-                        game.ball.vel = vec2(
-                            if keeper_side == Side::Home { 1.0 } else { -1.0 },
-                            (impact_y - keeper_pos.y).signum() * 0.24,
-                        ) * (speed * 0.54);
-                        game.toast("Saved by the keeper!");
-                        // A parried ball must get away before a sweeping keeper can claim it.
-                        game.players[keeper_idx].kick_timer = 0.28;
-                    }
-                }
-            }
-        }
-        // Check the entire ball path this frame. Endpoint-only overlap misses
-        // tackles and first touches whenever a quick pass crosses a player.
-        let mut contact: Option<(usize, f32, Vec2)> = None;
-        for i in 0..10 {
-            let p = &game.players[i];
-            // Only keepers with a sweep upgrade claim loose balls. A kicker cannot
-            // touch the ball again until it has left their feet.
-            let sweeping = p.keeper && p.control > 0.0 && !game.ball.is_shot;
-            if p.kick_timer > 0.0 || (p.keeper && !sweeping) {
-                continue;
-            }
-            let extra = if p.keeper {
-                p.control
-            } else {
-                p.control.min(5.0)
-            };
-            let reach = PLAYER_R + BALL_R + 2.0 + extra;
-            let Some((t, point)) =
-                swept_circle_contact(previous_ball_pos, game.ball.pos, game.players[i].pos, reach)
-            else {
-                continue;
-            };
-            let intended = game.ball.aim_target == Some(i);
-            let replace = contact.is_none_or(|(prior, prior_t, _)| {
-                t < prior_t - 0.025 || (intended && game.ball.aim_target == Some(prior))
-            });
-            if replace {
-                contact = Some((i, t, point));
-            }
-        }
-        if let Some((i, _, point)) = contact {
-            let speed = game.ball.vel.length();
-            if game.ball.is_shot && speed > 250.0 {
-                // A fast shot is blocked and spills loose; a slow shot can be
-                // smothered. This keeps defenders relevant without ghosting.
-                let normal = nrm(point - game.players[i].pos);
-                let incoming = game.ball.vel;
-                let rebound = incoming - normal * (2.0 * incoming.dot(normal));
-                game.ball.pos = point + normal * (BALL_R + 2.0);
-                game.ball.vel = rebound * 0.48;
-                game.ball.is_shot = false;
-                game.ball.keeper_checked = true;
-                game.ball.curve = 0.0;
-                game.ball.aim_target = None;
-                game.players[i].flash_timer = 0.12;
-                game.spark_burst(point, Color::from_rgba(240, 250, 255, 230), 5);
-            } else {
-                game.ball.pos = point;
-                game.set_possession(i);
-                game.ball.curve = 0.0;
-            }
-        }
-
-        let left_line = 32.0;
-        let right_line = w - 32.0;
-        let goal_half_width = h * 0.15;
-        // A shot from point-blank range starts beyond the line, so also count a
-        // ball that is already past it and still travelling out.
-        let crossed_left = game.ball.pos.x <= left_line
-            && (previous_ball_pos.x > left_line || game.ball.vel.x < 0.0);
-        let crossed_right = game.ball.pos.x >= right_line
-            && (previous_ball_pos.x < right_line || game.ball.vel.x > 0.0);
-        let goal_y = if crossed_left || crossed_right {
-            let line = if crossed_left { left_line } else { right_line };
-            let dx = game.ball.pos.x - previous_ball_pos.x;
-            let t = if dx.abs() > 0.001 {
-                ((line - previous_ball_pos.x) / dx).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            previous_ball_pos.y + (game.ball.pos.y - previous_ball_pos.y) * t
-        } else {
-            game.ball.pos.y
-        };
-        let in_goal_mouth = (goal_y - h * 0.5).abs() < goal_half_width - BALL_R * 0.35;
-        if game.ball.carrier.is_none() && in_goal_mouth && crossed_left {
-            game.ball.pos = vec2(left_line - 12.0, goal_y);
-            score_goal(game, Side::Away);
-            return;
-        }
-        if game.ball.carrier.is_none() && in_goal_mouth && crossed_right {
-            game.ball.pos = vec2(right_line + 12.0, goal_y);
-            score_goal(game, Side::Home);
-            return;
-        }
-
-        let mouth = (game.ball.pos.y - h * 0.5).abs() < goal_half_width - BALL_R * 0.35;
-        if game.ball.pos.x < left_line + BALL_R && !mouth {
-            game.ball.vel.x = game.ball.vel.x.abs() * 0.72;
-            game.ball.pos.x = left_line + BALL_R;
-        }
-        if game.ball.pos.x > right_line - BALL_R && !mouth {
-            game.ball.vel.x = -game.ball.vel.x.abs() * 0.72;
-            game.ball.pos.x = right_line - BALL_R;
-        }
-        game.ball.pos.x = game.ball.pos.x.clamp(20.0, w - 20.0);
+        move_ball(game, dt);
     }
+}
+
+fn move_ball(game: &mut Game, dt: f32) {
+    let previous = game.ball.pos;
+    let ball = &mut game.ball;
+    ball.age += dt;
+    if let Some(target) = ball.bend_to {
+        // Turning at this rate follows a circle that passes through the target.
+        let to_target = target - ball.pos;
+        let direction = ball.vel.normalize_or_zero();
+        let distance = to_target.length();
+        if distance < 24.0 || direction.dot(to_target) <= 0.0 {
+            ball.bend_to = None;
+        } else {
+            let sine = direction.perp_dot(to_target) / distance;
+            let turn = 2.0 * ball.vel.length() * sine / distance * dt;
+            ball.vel = Vec2::from_angle(turn).rotate(ball.vel);
+        }
+    }
+    if ball.wobble {
+        let swerve = (ball.age * 10.0 + ball.kick_pos.x).sin() * 2.4 + gen_range(-1.5, 1.5);
+        ball.vel = Vec2::from_angle(swerve * dt).rotate(ball.vel);
+    }
+    ball.pos += ball.vel * dt;
+    let slowed = (1.0 - DRAG * dt).clamp(0.0, 1.0);
+    ball.vel *= slowed;
+    let bounce = if ball.banks { 1.0 } else { 0.72 };
+    if ball.pos.y < 36. + BALL_R || ball.pos.y > H - 36. - BALL_R {
+        ball.vel.y *= -bounce;
+        ball.bend_to = None;
+        ball.pos.y = ball.pos.y.clamp(36. + BALL_R, H - 36. - BALL_R);
+    }
+    if let Some(fake) = &mut game.fake_ball {
+        fake.pos += fake.vel * dt;
+        fake.vel *= slowed;
+        if fake.pos != clamp_pitch(fake.pos, 0.0) || !game.ball.is_shot {
+            game.fake_ball = None;
+        }
+    }
+    touch_players(game, previous);
+    if game.ball.carrier.is_none() {
+        cross_goal_line(game, previous, bounce);
+    }
+}
+
+// Check the entire ball path this frame. Endpoint-only overlap misses first
+// touches and saves whenever a quick ball crosses a player.
+fn touch_players(game: &mut Game, previous: Vec2) {
+    let mut contact: Option<(usize, f32, Vec2)> = None;
+    for (i, p) in game.players.iter().enumerate() {
+        // A kicker cannot touch the ball again until it has left their feet.
+        if p.kick_timer > 0.0 || (p.stun_timer > 0.0 && !p.keeper) {
+            continue;
+        }
+        let extra = if p.keeper && game.ball.is_shot && !game.ball.keeper_checked {
+            arm_reach(p)
+        } else {
+            p.control.min(5.0)
+        };
+        let reach = PLAYER_R + BALL_R + 2.0 + extra;
+        let Some((t, point)) = swept_circle_contact(previous, game.ball.pos, p.pos, reach) else {
+            continue;
+        };
+        let intended = game.ball.aim_target == Some(i);
+        let replace = contact.is_none_or(|(prior, prior_t, _)| {
+            t < prior_t - 0.025 || (intended && game.ball.aim_target != Some(prior))
+        });
+        if replace {
+            contact = Some((i, t, point));
+        }
+    }
+    let Some((i, _, point)) = contact else {
+        return;
+    };
+    if game.players[i].keeper {
+        keeper::touch_ball(game, i, point);
+    } else if game.ball.is_shot && game.ball.vel.length() > 250.0 {
+        // A fast shot is blocked and spills loose; a slow one can be smothered.
+        let normal = nrm(point - game.players[i].pos);
+        let incoming = game.ball.vel;
+        let rebound = incoming - normal * (2.0 * incoming.dot(normal));
+        game.ball.pos = point + normal * (BALL_R + 2.0);
+        game.ball.vel = rebound * 0.48;
+        game.ball.is_shot = false;
+        game.ball.bend_to = None;
+        game.ball.wobble = false;
+        game.ball.aim_target = None;
+        game.players[i].flash_timer = 0.12;
+        game.spark_burst(point, Color::from_rgba(240, 250, 255, 230), 5);
+    } else {
+        game.ball.pos = point;
+        game.set_possession(i);
+    }
+}
+
+fn cross_goal_line(game: &mut Game, previous: Vec2, bounce: f32) {
+    let (left, right) = (32.0, W - 32.0);
+    let half = H * 0.15 - BALL_R * 0.35;
+    let ball = &mut game.ball;
+    // A shot from point-blank range starts beyond the line, so also count a
+    // ball that is already past it and still travelling out.
+    let crossed_left = ball.pos.x <= left && (previous.x > left || ball.vel.x < 0.0);
+    let crossed_right = ball.pos.x >= right && (previous.x < right || ball.vel.x > 0.0);
+    if crossed_left || crossed_right {
+        let line = if crossed_left { left } else { right };
+        let dx = ball.pos.x - previous.x;
+        let t = if dx.abs() > 0.001 {
+            ((line - previous.x) / dx).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let y = previous.y + (ball.pos.y - previous.y) * t;
+        if (y - H * 0.5).abs() < half {
+            let (depth, scorer) = if crossed_left {
+                (-12.0, Side::Away)
+            } else {
+                (12.0, Side::Home)
+            };
+            ball.pos = vec2(line + depth, y);
+            score_goal(game, scorer);
+            return;
+        }
+    }
+    if (ball.pos.y - H * 0.5).abs() >= half {
+        if ball.pos.x < left + BALL_R {
+            ball.vel.x = ball.vel.x.abs() * bounce;
+            ball.pos.x = left + BALL_R;
+            ball.bend_to = None;
+        } else if ball.pos.x > right - BALL_R {
+            ball.vel.x = -ball.vel.x.abs() * bounce;
+            ball.pos.x = right - BALL_R;
+            ball.bend_to = None;
+        }
+    }
+    ball.pos.x = ball.pos.x.clamp(20.0, W - 20.0);
 }
 
 #[cfg(test)]
@@ -424,8 +393,8 @@ mod tests {
 
     // Striker on the ball at `pos`, every other outfield player parked out of the way.
     fn striker_at(pos: Vec2) -> Game {
-        let mut game = Game::new(W, H);
-        game.reset_kickoff(W, H, Side::Home);
+        let mut game = Game::new();
+        game.reset_kickoff(Side::Home);
         for i in (1..9).filter(|i| *i != 4) {
             game.players[i].pos = vec2(80.0 + i as f32 * 45.0, 60.0);
         }
@@ -436,12 +405,13 @@ mod tests {
 
     fn shoot(game: &mut Game, direction: Vec2) {
         game.charge = 0.7;
+        game.aim_anchor = game.players[0].pos + direction * 200.0;
         release_aim(game, game.players[0].pos + direction * 200.0);
     }
 
     fn run(game: &mut Game, movement: Vec2, frames: usize) {
         for _ in 0..frames {
-            update_game(game, movement, true, DT, W, H);
+            update_game(game, movement, true, DT);
         }
     }
 
@@ -475,28 +445,66 @@ mod tests {
     }
 
     #[test]
-    fn curve_bends_a_wide_shot_toward_goal_from_both_sides() {
-        for degrees in [-22.0_f32, 22.0] {
-            let height_after = |curve: f32| {
-                let mut game = striker_at(vec2(700.0, 400.0));
-                game.players[0].shot_curve = curve;
-                shoot(&mut game, Vec2::from_angle(degrees.to_radians()));
-                run(&mut game, Vec2::ZERO, 50);
-                (game.ball.pos.y - 400.0).abs()
-            };
-            assert!(height_after(0.035) < height_after(0.0) - 15.0);
+    fn a_pass_pulled_into_space_is_run_onto_without_touching_the_keys() {
+        let mut game = striker_at(vec2(500.0, 400.0));
+        game.players[2].pos = vec2(520.0, 600.0);
+        game.hovered_receiver = Some(2);
+        release_aim(&mut game, vec2(720.0, 560.0));
+        assert!(game.ball.through && game.selected == 2);
+        run(&mut game, Vec2::ZERO, 150);
+        assert_eq!(game.ball.carrier, Some(2));
+        assert!(game.players[2].pos.x > 600.0);
+    }
+
+    #[test]
+    fn dragging_the_mouse_while_charging_curls_the_shot() {
+        for (first, curled) in [(vec2(1240.0, 400.0), false), (vec2(1240.0, 250.0), true)] {
+            let mut game = striker_at(vec2(800.0, 400.0));
+            game.charge = 0.7;
+            game.aim_anchor = first;
+            release_aim(&mut game, vec2(1240.0, 400.0));
+            assert_eq!(game.ball.curled, curled);
+            // It starts toward where the mouse was first.
+            assert_eq!(game.ball.vel.y < -20.0, curled);
         }
     }
 
     #[test]
-    fn only_a_sweeping_keeper_claims_a_loose_ball() {
-        for (control, expected) in [(0.0, None), (8.0, Some(4))] {
-            let mut game = striker_at(vec2(900.0, 700.0));
-            game.ball.carrier = None;
-            game.ball.pos = game.players[4].pos + vec2(20.0, 0.0);
-            game.players[4].control = control;
-            run(&mut game, Vec2::ZERO, 1);
-            assert_eq!(game.ball.carrier, expected);
+    fn a_fast_player_reaches_their_own_knock_on() {
+        let mut game = striker_at(vec2(500.0, 400.0));
+        game.players[0].stats.speed = 8.0;
+        assert!(crate::duel::knock_on(&mut game, 0, vec2(1.0, 0.0)));
+        run(&mut game, vec2(1.0, 0.0), 10);
+        assert_eq!(game.ball.carrier, None);
+        run(&mut game, vec2(1.0, 0.0), 140);
+        assert_eq!(game.ball.carrier, Some(0));
+    }
+
+    #[test]
+    fn only_your_own_goals_earn_a_card() {
+        let mut game = striker_at(vec2(640.0, 400.0));
+        score_goal(&mut game, Side::Away);
+        run(&mut game, Vec2::ZERO, 400);
+        assert!(game.phase == Phase::Playing && game.score == [0, 1]);
+        assert!(game.players[game.ball.carrier.unwrap()].side == Side::Home);
+    }
+
+    #[test]
+    fn a_win_continues_the_run_and_a_loss_ends_it() {
+        for (side, last, next) in [
+            (Side::Home, false, Phase::ChoosePlayer),
+            (Side::Home, true, Phase::Finished),
+            (Side::Away, false, Phase::Finished),
+        ] {
+            let mut game = striker_at(vec2(640.0, 400.0));
+            game.score = [2, 2];
+            if last {
+                game.stage = RUN_LENGTH;
+            }
+            score_goal(&mut game, side);
+            run(&mut game, Vec2::ZERO, 400);
+            assert!(game.phase == next && game.finished.is_some());
+            assert_eq!(game.win_pick, next == Phase::ChoosePlayer);
         }
     }
 

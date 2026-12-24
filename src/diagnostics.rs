@@ -4,7 +4,8 @@ use super::*;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-pub(super) const CSV_FILE: &str = "diagnostics.csv";
+// One file per version, because new versions can add columns.
+pub(super) const CSV_FILE: &str = concat!("diagnostics-", env!("CARGO_PKG_VERSION"), ".csv");
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct TeamStats {
@@ -16,6 +17,14 @@ pub(super) struct TeamStats {
     pub(super) passes_done: u32,
     pub(super) crosses: u32,
     pub(super) crosses_done: u32,
+    pub(super) throughs: u32,
+    pub(super) throughs_done: u32,
+    pub(super) intercepted: u32,
+    pub(super) curled: u32,
+    pub(super) on_target: u32,
+    pub(super) saves: u32,
+    pub(super) held: u32,
+    pub(super) knock_ons: u32,
     pub(super) slides: u32,
     pub(super) slides_won: u32,
     pub(super) pressure_wins: u32,
@@ -36,15 +45,26 @@ pub(super) struct MatchStats {
 
 // Every number in the report and the CSV comes from this one list.
 type Metric = (&'static str, fn(&TeamStats, f32) -> f32);
-const METRICS: [Metric; 15] = [
+const METRICS: [Metric; 24] = [
     ("goals", |t, _| t.goals as f32),
     ("central_goals", |t, _| t.central_goals as f32),
     ("shots", |t, _| t.shots as f32),
     ("central_shots", |t, _| t.central_shots as f32),
+    ("on_target", |t, _| t.on_target as f32),
+    ("saves", |t, _| t.saves as f32),
+    ("saves_held", |t, _| t.held as f32),
     ("passes", |t, _| t.passes as f32),
     ("passes_done", |t, _| t.passes_done as f32),
+    ("pass_pct", |t, _| {
+        100.0 * t.passes_done as f32 / t.passes.max(1) as f32
+    }),
     ("crosses", |t, _| t.crosses as f32),
     ("crosses_done", |t, _| t.crosses_done as f32),
+    ("throughs", |t, _| t.throughs as f32),
+    ("throughs_done", |t, _| t.throughs_done as f32),
+    ("intercepted", |t, _| t.intercepted as f32),
+    ("curled_kicks", |t, _| t.curled as f32),
+    ("knock_ons", |t, _| t.knock_ons as f32),
     ("slides", |t, _| t.slides as f32),
     ("slides_won", |t, _| t.slides_won as f32),
     ("pressure_wins", |t, _| t.pressure_wins as f32),
@@ -166,21 +186,24 @@ pub(super) fn save(source: &str, matches: &[MatchStats]) {
 /// Plays one computer-against-computer match with no upgrades and no window.
 pub(super) fn play_match(seed: u64) -> MatchStats {
     macroquad::rand::srand(seed);
-    let mut game = Game::new(W, H);
+    finish_match(Game::new(), seed)
+}
+
+fn finish_match(mut game: Game, seed: u64) -> MatchStats {
     game.autoplay = true;
     let first = if seed.is_multiple_of(2) {
         Side::Home
     } else {
         Side::Away
     };
-    game.reset_kickoff(W, H, first);
+    game.reset_kickoff(first);
     // The cap ends a sudden death that nobody wins.
-    while game.phase != Phase::Finished && game.stats.seconds < 600.0 {
+    while game.finished.is_none() && game.stats.seconds < 600.0 {
         if game.phase == Phase::ChoosePlayer {
             game.phase = Phase::Playing;
-            game.reset_kickoff(W, H, game.kick_side);
+            game.reset_kickoff(game.kick_side);
         }
-        gameplay::update_game(&mut game, Vec2::ZERO, false, 0.66 / 60.0, W, H);
+        gameplay::update_game(&mut game, Vec2::ZERO, false, 0.66 / 60.0);
     }
     game.stats
 }
@@ -209,5 +232,18 @@ mod tests {
         }
         let columns = |line: String| line.split(',').count();
         assert_eq!(columns(csv_header()), columns(csv_row("auto", &stats)));
+    }
+
+    #[test]
+    fn every_ability_works_on_both_teams_at_once() {
+        for seed in 0..12 {
+            macroquad::rand::srand(seed);
+            let mut game = Game::new();
+            for p in &mut game.players {
+                p.abilities = upgrades::all_abilities(p.keeper);
+            }
+            let stats = finish_match(game, seed);
+            assert!(stats.seconds.is_finite() && stats.teams[0].passes > 0);
+        }
     }
 }
