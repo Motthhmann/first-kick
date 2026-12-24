@@ -1,9 +1,17 @@
 use super::*;
 use crate::ai::{clamp_pitch, nrm, slide_tackle};
-use crate::render::contains_point;
+use crate::render::{formation_button, switch_button};
 use macroquad::rand::gen_range;
 
-fn release_aim(game: &mut Game, cursor: Vec2, w: f32) {
+pub(super) fn movement_input() -> (Vec2, bool) {
+    let axis = |minus, plus| is_key_down(plus) as i32 as f32 - is_key_down(minus) as i32 as f32;
+    (
+        vec2(axis(KeyCode::A, KeyCode::D), axis(KeyCode::W, KeyCode::S)),
+        is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
+    )
+}
+
+pub(super) fn release_aim(game: &mut Game, cursor: Vec2) {
     let Some(carrier) = game.ball.carrier else {
         return;
     };
@@ -36,12 +44,13 @@ fn release_aim(game: &mut Game, cursor: Vec2, w: f32) {
     let pass_speed = p.pass_speed;
     let shot_stat = p.stats.shot;
     let pass_stat = p.stats.pass;
+    let composed_pace = p.composed_pace();
     let shot = receiver.is_none();
     let pace = if shot {
-        340.0 + power * 300.0 + shot_stat * 15.0 + shot_power * 105.0
+        340.0 + power * 300.0 + shot_stat * 15.0 + shot_power * 105.0 + composed_pace
     } else {
         225.0 + power * 190.0 + pass_stat * 15.0 + pass_speed * 100.0
-    } * (w / 1280.0).clamp(0.75, 1.2);
+    };
     let side = player_side;
     let curve = if shot { shot_curve } else { pass_curve };
     game.ball.pos = player_pos + direction * (PLAYER_R + BALL_R + 2.0);
@@ -109,7 +118,7 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
         let label = ["Balanced", "Wide", "Attacking"][game.formation];
         game.toast(&format!("{} formation", label));
     }
-    let cursor = vec2(mouse_position().0, mouse_position().1);
+    let cursor = cursor_on_pitch();
     if is_key_pressed(KeyCode::V) {
         game.quick_switch_mode = match game.quick_switch_mode {
             QuickSwitchMode::Ball => QuickSwitchMode::Cursor,
@@ -125,22 +134,9 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
     }
 
     if is_mouse_button_pressed(MouseButton::Left) {
-        let ui_scale = (w / 1280.0).clamp(0.72, 1.15);
-        if contains_point(
-            w - 190.0 * ui_scale,
-            90.0 * ui_scale,
-            174.0 * ui_scale,
-            48.0 * ui_scale,
-            cursor,
-        ) {
+        if formation_button().contains(cursor) {
             game.formation = (game.formation + 1) % 3;
-        } else if contains_point(
-            w - 190.0 * ui_scale,
-            144.0 * ui_scale,
-            174.0 * ui_scale,
-            38.0 * ui_scale,
-            cursor,
-        ) {
+        } else if switch_button().contains(cursor) {
             game.quick_switch_mode = match game.quick_switch_mode {
                 QuickSwitchMode::Ball => QuickSwitchMode::Cursor,
                 QuickSwitchMode::Cursor => QuickSwitchMode::Ball,
@@ -214,7 +210,7 @@ pub(super) fn handle_inputs(game: &mut Game, w: f32, h: f32, dt: f32) {
     if is_mouse_button_released(MouseButton::Left) && game.aim {
         game.aim = false;
         if cursor.distance(game.drag_start) > 10.0 {
-            release_aim(game, cursor, w);
+            release_aim(game, cursor);
         }
     }
 

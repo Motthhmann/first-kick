@@ -2,6 +2,68 @@ use super::*;
 use crate::ai::nrm;
 use crate::upgrades::{upgrade_apply, upgrade_target};
 
+// Each layout is defined once and used for both drawing and clicking.
+pub(super) fn formation_button() -> Rect {
+    Rect::new(W - 190.0, 90.0, 174.0, 48.0)
+}
+
+pub(super) fn switch_button() -> Rect {
+    Rect::new(W - 190.0, 144.0, 174.0, 38.0)
+}
+
+fn card_row(i: usize, count: f32, width: f32, gap: f32, y: f32, height: f32) -> Rect {
+    let start = (W - width * count - gap * (count - 1.0)) * 0.5;
+    Rect::new(start + i as f32 * (width + gap), y, width, height)
+}
+
+fn player_card(i: usize) -> Rect {
+    card_row(i, 5.0, 186.0, 18.0, H * 0.34, H * 0.36)
+}
+
+fn upgrade_card(i: usize) -> Rect {
+    card_row(i, 3.0, 310.0, 20.0, H * 0.35, H * 0.35)
+}
+
+fn restart_button() -> Rect {
+    Rect::new(W * 0.5 - 140.0, H * 0.67, 280.0, 48.0)
+}
+
+// Shadows macroquad's draw_text: renders glyphs at the window's real size so
+// text stays sharp when the pitch is scaled. Quarter steps limit cached sizes.
+fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    let zoom = (fit_pitch(screen_width(), screen_height()).0 * 4.0).ceil() / 4.0;
+    let pixels = (size * zoom).round().max(1.0);
+    draw_text_ex(
+        text,
+        x,
+        y,
+        TextParams {
+            font_size: pixels as u16,
+            font_scale: size / pixels,
+            color,
+            ..Default::default()
+        },
+    );
+}
+
+fn draw_button_panel(area: Rect, mouse: Vec2) {
+    let (fill, line, thickness) = if area.contains(mouse) {
+        (
+            Color::from_rgba(37, 63, 46, 238),
+            Color::from_rgba(196, 255, 156, 235),
+            2.0,
+        )
+    } else {
+        (
+            Color::from_rgba(12, 24, 27, 204),
+            Color::from_rgba(231, 245, 225, 70),
+            1.0,
+        )
+    };
+    draw_rectangle(area.x, area.y, area.w, area.h, fill);
+    draw_rectangle_lines(area.x, area.y, area.w, area.h, thickness, line);
+}
+
 fn draw_pitch(w: f32, h: f32) {
     let grass_a = Color::from_rgba(31, 104, 67, 255);
     let grass_b = Color::from_rgba(35, 115, 72, 255);
@@ -122,16 +184,16 @@ fn upgrade_color(stat: UpgradeStat) -> Color {
     }
 }
 
-fn draw_upgrade_marks(p: &Player, center: Vec2, radius: f32, scale: f32) {
+fn draw_upgrade_marks(p: &Player, center: Vec2, radius: f32) {
     for (i, mark) in p.upgrade_marks.iter().take(8).enumerate() {
         let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / 8.0;
         let point = center + vec2(angle.cos(), angle.sin()) * (radius * 0.72);
-        draw_circle(point.x, point.y, 3.2 * scale, upgrade_color(*mark));
-        draw_circle_lines(point.x, point.y, 3.2 * scale, 0.8 * scale, WHITE);
+        draw_circle(point.x, point.y, 3.2, upgrade_color(*mark));
+        draw_circle_lines(point.x, point.y, 3.2, 0.8, WHITE);
     }
 }
 
-fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, scale: f32) {
+fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) {
     let time = get_time() as f32;
     let bob = if p.vel.length() > 15.0 {
         (time * if p.is_sprinting { 23.0 } else { 16.0 } + idx as f32).sin()
@@ -148,7 +210,7 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
         role_color(p.role, p.side)
     };
     let y = p.pos.y + bob;
-    let mouse = vec2(mouse_position().0, mouse_position().1);
+    let mouse = cursor_on_pitch();
     let hovering = idx < 4 && p.pos.distance(mouse) < PLAYER_R * 1.6;
     if hovering && idx != selected {
         draw_circle_lines(
@@ -208,15 +270,15 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
             hip.y,
             foot.x,
             foot.y,
-            8.0 * scale,
+            8.0,
             Color::from_rgba(235, 224, 193, 255),
         );
-        draw_line(hip.x, hip.y, foot.x, foot.y, 5.4 * scale, leg_color);
+        draw_line(hip.x, hip.y, foot.x, foot.y, 5.4, leg_color);
         draw_ellipse(
             foot.x,
             foot.y,
-            7.0 * scale,
-            4.8 * scale,
+            7.0,
+            4.8,
             0.0,
             Color::from_rgba(244, 239, 217, 255),
         );
@@ -240,7 +302,7 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
     } else {
         p.number.to_string()
     };
-    let fs = (14. * scale).clamp(10., 14.);
+    let fs = 14.0;
     let text = measure_text(&label, None, fs as u16, 1.);
     draw_text(
         &label,
@@ -253,37 +315,37 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
     draw_circle(p.pos.x - 5.0, y - 3.0, 1.8, eye);
     draw_circle(p.pos.x + 5.0, y - 3.0, 1.8, eye);
     draw_line(p.pos.x - 4.0, y + 5.0, p.pos.x + 4.0, y + 5.0, 1.3, eye);
-    draw_upgrade_marks(p, vec2(p.pos.x, y), r, scale);
+    draw_upgrade_marks(p, vec2(p.pos.x, y), r);
     if p.dive_timer > 0.0 {
         let direction = nrm(p.dive_dir);
         let start = vec2(p.pos.x, y) + direction * (r + 4.0);
-        let end = start + direction * (28.0 * scale);
-        draw_line(start.x, start.y, end.x, end.y, 3.0 * scale, WHITE);
-        let side = vec2(-direction.y, direction.x) * 5.0 * scale;
+        let end = start + direction * (28.0);
+        draw_line(start.x, start.y, end.x, end.y, 3.0, WHITE);
+        let side = vec2(-direction.y, direction.x) * 5.0;
         draw_triangle(
             end,
-            end - direction * 11.0 * scale + side,
-            end - direction * 11.0 * scale - side,
+            end - direction * 11.0 + side,
+            end - direction * 11.0 - side,
             WHITE,
         );
     }
     if p.slide_timer > 0.0 {
         let direction = nrm(p.slide_dir);
         let start = vec2(p.pos.x, y) + direction * (r + 2.0);
-        let end = start + direction * (24.0 * scale);
+        let end = start + direction * (24.0);
         draw_line(
             start.x,
             start.y,
             end.x,
             end.y,
-            2.5 * scale,
+            2.5,
             Color::from_rgba(255, 245, 188, 245),
         );
-        let side = vec2(-direction.y, direction.x) * 4.0 * scale;
+        let side = vec2(-direction.y, direction.x) * 4.0;
         draw_triangle(
             end,
-            end - direction * 9.0 * scale + side,
-            end - direction * 9.0 * scale - side,
+            end - direction * 9.0 + side,
+            end - direction * 9.0 - side,
             Color::from_rgba(255, 245, 188, 245),
         );
     }
@@ -294,14 +356,14 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
     }
 }
 
-fn draw_player_portrait(p: &Player, center: Vec2, radius: f32, scale: f32) {
+fn draw_player_portrait(p: &Player, center: Vec2, radius: f32) {
     let outline = team_color(p.side);
     draw_line(
         center.x - radius * 0.34,
         center.y + radius * 0.48,
         center.x - radius * 0.42,
         center.y + radius * 0.90,
-        2.5 * scale,
+        2.5,
         Color::from_rgba(22, 31, 31, 245),
     );
     draw_line(
@@ -309,11 +371,11 @@ fn draw_player_portrait(p: &Player, center: Vec2, radius: f32, scale: f32) {
         center.y + radius * 0.48,
         center.x + radius * 0.42,
         center.y + radius * 0.90,
-        2.5 * scale,
+        2.5,
         Color::from_rgba(22, 31, 31, 245),
     );
     draw_circle(center.x, center.y, radius, role_color(p.role, p.side));
-    draw_circle_lines(center.x, center.y, radius, 2.5 * scale, outline);
+    draw_circle_lines(center.x, center.y, radius, 2.5, outline);
     draw_circle(
         center.x - radius * 0.25,
         center.y - radius * 0.22,
@@ -338,44 +400,38 @@ fn draw_player_portrait(p: &Player, center: Vec2, radius: f32, scale: f32) {
         radius * 0.055,
         DARKGRAY,
     );
-    draw_upgrade_marks(p, center, radius, scale);
+    draw_upgrade_marks(p, center, radius);
 }
 
-fn draw_hud(game: &Game, w: f32, scale: f32) {
+fn draw_hud(game: &Game, w: f32) {
     let x = w * 0.5;
-    draw_rectangle(
-        x - 176. * scale,
-        12. * scale,
-        352. * scale,
-        62. * scale,
-        Color::from_rgba(12, 24, 27, 225),
-    );
+    draw_rectangle(x - 176., 12., 352., 62., Color::from_rgba(12, 24, 27, 225));
     draw_rectangle_lines(
-        x - 176. * scale,
-        12. * scale,
-        352. * scale,
-        62. * scale,
+        x - 176.,
+        12.,
+        352.,
+        62.,
         1.,
         Color::from_rgba(231, 245, 225, 70),
     );
     draw_text(
         "HOME",
-        x - 150. * scale,
-        35. * scale,
-        11. * scale,
+        x - 150.,
+        35.,
+        11.,
         Color::from_rgba(145, 210, 255, 230),
     );
     draw_text(
         "AWAY",
-        x + 96. * scale,
-        35. * scale,
-        11. * scale,
+        x + 96.,
+        35.,
+        11.,
         Color::from_rgba(255, 163, 165, 230),
     );
     let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    let fs = (17. * scale).clamp(13., 18.);
+    let fs = 17.0;
     let m = measure_text(&score, None, fs as u16, 1.);
-    draw_text(&score, x - m.width * 0.5, 61. * scale, fs, WHITE);
+    draw_text(&score, x - m.width * 0.5, 61., fs, WHITE);
     let time = if game.overtime {
         "OT".to_owned()
     } else {
@@ -389,26 +445,20 @@ fn draw_hud(game: &Game, w: f32, scale: f32) {
     draw_text(
         &time,
         x - tm.width * 0.5,
-        25. * scale,
-        14. * scale,
+        25.,
+        14.,
         Color::from_rgba(239, 240, 212, 255),
     );
 
     let p = &game.players[game.selected];
-    let px = 16. * scale;
-    let py = 90. * scale;
-    draw_rectangle(
-        px,
-        py,
-        205. * scale,
-        84. * scale,
-        Color::from_rgba(12, 24, 27, 204),
-    );
+    let px = 16.;
+    let py = 90.;
+    draw_rectangle(px, py, 205., 84., Color::from_rgba(12, 24, 27, 204));
     draw_text(
         &format!("{}  #{}", p.name, p.number),
-        px + 11. * scale,
-        py + 23. * scale,
-        15. * scale,
+        px + 11.,
+        py + 23.,
+        15.,
         WHITE,
     );
     draw_text(
@@ -416,9 +466,9 @@ fn draw_hud(game: &Game, w: f32, scale: f32) {
             "SPD {:02.0}   DRB {:02.0}   PAS {:02.0}",
             p.stats.speed, p.stats.dribble, p.stats.pass
         ),
-        px + 11. * scale,
-        py + 45. * scale,
-        11. * scale,
+        px + 11.,
+        py + 45.,
+        11.,
         Color::from_rgba(206, 224, 210, 255),
     );
     draw_text(
@@ -428,49 +478,27 @@ fn draw_hud(game: &Game, w: f32, scale: f32) {
             p.stats.tackle,
             p.stamina_now / 10.
         ),
-        px + 11. * scale,
-        py + 65. * scale,
-        11. * scale,
+        px + 11.,
+        py + 65.,
+        11.,
         Color::from_rgba(206, 224, 210, 255),
     );
     let formation = ["BALANCED", "WIDE", "ATTACKING"][game.formation];
-    let mouse = vec2(mouse_position().0, mouse_position().1);
-    let form_hover = contains_point(w - 190. * scale, py, 174. * scale, 48. * scale, mouse);
-    draw_rectangle(
-        w - 190. * scale,
-        py,
-        174. * scale,
-        48. * scale,
-        if form_hover {
-            Color::from_rgba(37, 63, 46, 238)
-        } else {
-            Color::from_rgba(12, 24, 27, 204)
-        },
-    );
-    draw_rectangle_lines(
-        w - 190. * scale,
-        py,
-        174. * scale,
-        48. * scale,
-        if form_hover { 2.0 } else { 1.0 },
-        if form_hover {
-            Color::from_rgba(196, 255, 156, 235)
-        } else {
-            Color::from_rgba(231, 245, 225, 70)
-        },
-    );
+    let mouse = cursor_on_pitch();
+    let area = formation_button();
+    draw_button_panel(area, mouse);
     draw_text(
         &format!("FORMATION  {}", formation),
-        w - 180. * scale,
-        py + 20. * scale,
-        11. * scale,
+        area.x + 10.0,
+        area.y + 20.0,
+        11.0,
         WHITE,
     );
     draw_text(
         "CLICK or Z / X",
-        w - 180. * scale,
-        py + 38. * scale,
-        10. * scale,
+        area.x + 10.0,
+        area.y + 38.0,
+        10.0,
         Color::from_rgba(176, 198, 189, 255),
     );
 
@@ -478,71 +506,36 @@ fn draw_hud(game: &Game, w: f32, scale: f32) {
         QuickSwitchMode::Ball => "BALL",
         QuickSwitchMode::Cursor => "CURSOR",
     };
-    let switch_hover = contains_point(
-        w - 190.0 * scale,
-        py + 54.0 * scale,
-        174.0 * scale,
-        38.0 * scale,
-        mouse,
-    );
-    draw_rectangle(
-        w - 190.0 * scale,
-        py + 54.0 * scale,
-        174.0 * scale,
-        38.0 * scale,
-        if switch_hover {
-            Color::from_rgba(37, 63, 46, 238)
-        } else {
-            Color::from_rgba(12, 24, 27, 204)
-        },
-    );
-    draw_rectangle_lines(
-        w - 190.0 * scale,
-        py + 54.0 * scale,
-        174.0 * scale,
-        38.0 * scale,
-        if switch_hover { 2.0 } else { 1.0 },
-        if switch_hover {
-            Color::from_rgba(196, 255, 156, 235)
-        } else {
-            Color::from_rgba(231, 245, 225, 70)
-        },
-    );
+    let area = switch_button();
+    draw_button_panel(area, mouse);
     draw_text(
         &format!("E SWITCH  ·  {}  (V)", switch_mode),
-        w - 180.0 * scale,
-        py + 78.0 * scale,
-        10.5 * scale,
+        area.x + 10.0,
+        area.y + 24.0,
+        10.5,
         WHITE,
     );
 
-    let bottom = screen_height() - 18. * scale;
-    draw_rectangle(
-        0.,
-        bottom - 44. * scale,
-        w,
-        52. * scale,
-        Color::from_rgba(8, 20, 22, 170),
-    );
+    let bottom = H - 18.;
+    draw_rectangle(0., bottom - 44., w, 52., Color::from_rgba(8, 20, 22, 170));
     draw_text(
         "WASD MOVE  ·  SHIFT SPRINT  ·  E SWITCH PLAYER  ·  V CHANGE SWITCH TARGET  ·  RIGHT CLICK DRIBBLE / RUN",
-        18. * scale,
-        bottom - 22. * scale,
-        10.5 * scale,
+        18.,
+        bottom - 22.,
+        10.5,
         Color::from_rgba(231, 242, 222, 235),
     );
     draw_text(
         "PULL BACK FROM BALL TO SHOOT OR HOVER A TEAMMATE TO PASS  ·  RIGHT-CLICK SLIDE  ·  Z / X FORMATION  ·  P PAUSE",
-        18. * scale,
-        bottom - 5. * scale,
-        10.5 * scale,
+        18.,
+        bottom - 5.,
+        10.5,
         Color::from_rgba(231, 242, 222, 235),
     );
 }
 
-fn draw_aim(game: &Game, scale: f32) {
-    let (mx, my) = mouse_position();
-    let cursor = vec2(mx, my);
+fn draw_aim(game: &Game) {
+    let cursor = cursor_on_pitch();
     let selected = &game.players[game.selected];
     let (start, target, receiver, color, active) = if game.aim {
         let receiver = game.hovered_receiver;
@@ -597,25 +590,20 @@ fn draw_aim(game: &Game, scale: f32) {
             * if active {
                 (delta.length() * 0.8).clamp(52., 300.)
             } else {
-                92.0 * scale
+                92.0
             };
     draw_line(
         start.x,
         start.y,
         end.x,
         end.y,
-        if active { 4.0 } else { 2.5 } * scale,
+        if active { 4.0 } else { 2.5 },
         color,
     );
-    let side = vec2(-dir.y, dir.x) * if active { 9.0 } else { 7.0 } * scale;
-    draw_triangle(
-        end,
-        end - dir * 19. * scale + side,
-        end - dir * 19. * scale - side,
-        color,
-    );
+    let side = vec2(-dir.y, dir.x) * if active { 9.0 } else { 7.0 };
+    draw_triangle(end, end - dir * 19. + side, end - dir * 19. - side, color);
     if !active {
-        draw_circle(end.x, end.y, 3.0 * scale, color);
+        draw_circle(end.x, end.y, 3.0, color);
         return;
     }
     if !game.aim {
@@ -623,19 +611,13 @@ fn draw_aim(game: &Game, scale: f32) {
     }
     let power = (cursor.distance(game.drag_start) / 300.).clamp(0., 1.);
     draw_rectangle(
-        start.x - 32. * scale,
-        start.y + 22. * scale,
-        64. * scale,
-        6. * scale,
+        start.x - 32.,
+        start.y + 22.,
+        64.,
+        6.,
         Color::from_rgba(10, 20, 22, 210),
     );
-    draw_rectangle(
-        start.x - 32. * scale,
-        start.y + 22. * scale,
-        64. * scale * power,
-        6. * scale,
-        color,
-    );
+    draw_rectangle(start.x - 32., start.y + 22., 64. * power, 6., color);
     if let Some(i) = receiver {
         let center = game.players[i].pos;
         let phase = get_time() as f32 * 4.5;
@@ -651,7 +633,7 @@ fn draw_aim(game: &Game, scale: f32) {
                     center.y + a.sin() * radius,
                     center.x + b.cos() * radius,
                     center.y + b.sin() * radius,
-                    1.7 * scale,
+                    1.7,
                     color,
                 );
             }
@@ -677,13 +659,13 @@ fn draw_aim(game: &Game, scale: f32) {
             "SHOT",
             end.x + 8.0,
             end.y - 8.0,
-            13.0 * scale,
+            13.0,
             Color::from_rgba(255, 243, 197, 255),
         );
     }
 }
 
-fn draw_effects(game: &Game, scale: f32) {
+fn draw_effects(game: &Game) {
     for particle in &game.particles {
         let alpha = (particle.life / particle.duration).clamp(0.0, 1.0);
         let mut color = particle.color;
@@ -707,7 +689,7 @@ fn draw_effects(game: &Game, scale: f32) {
             PhraseRarity::Rare => 1.14,
             PhraseRarity::Specialty => 1.30,
         };
-        let pop = (1.0 + (1.0 - progress * 3.0).clamp(0.0, 1.0) * 0.25) * scale * rarity_scale;
+        let pop = (1.0 + (1.0 - progress * 3.0).clamp(0.0, 1.0) * 0.25) * rarity_scale;
         let size = (20.0 * pop).clamp(14.0, 34.0);
         let measure = measure_text(&popup.text, None, size as u16, 1.0);
         let x = popup.pos.x - measure.width * 0.5;
@@ -776,27 +758,21 @@ fn upgrade_glyph(stat: UpgradeStat) -> &'static str {
     }
 }
 
-fn draw_toast(game: &Game, w: f32, h: f32, scale: f32) {
+fn draw_toast(game: &Game, w: f32, h: f32) {
     if game.message_time <= 0. {
         return;
     }
-    let fs = 17. * scale;
+    let fs = 17.;
     let m = measure_text(&game.message, None, fs as u16, 1.);
-    let width = m.width + 32. * scale;
+    let width = m.width + 32.;
     draw_rectangle(
         w * 0.5 - width * 0.5,
-        h - 72. * scale,
+        h - 72.,
         width,
-        38. * scale,
+        38.,
         Color::from_rgba(12, 24, 27, 230),
     );
-    draw_text(
-        &game.message,
-        w * 0.5 - m.width * 0.5,
-        h - 47. * scale,
-        fs,
-        WHITE,
-    );
+    draw_text(&game.message, w * 0.5 - m.width * 0.5, h - 47., fs, WHITE);
 }
 
 fn stats_summary(p: &Player) -> String {
@@ -833,22 +809,18 @@ fn stats_summary(p: &Player) -> String {
 
 fn overlay() {
     draw_rectangle(
-        0.,
-        0.,
-        screen_width(),
-        screen_height(),
+        -W * 4.0,
+        -H * 4.0,
+        W * 9.0,
+        H * 9.0,
         Color::from_rgba(6, 14, 17, 218),
     );
 }
 
-pub(super) fn contains_point(x: f32, y: f32, w: f32, h: f32, point: Vec2) -> bool {
-    point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h
-}
-
-fn draw_player_pick(game: &Game, w: f32, h: f32, scale: f32) {
+fn draw_player_pick(game: &Game, w: f32, h: f32) {
     overlay();
     let title = "GOAL!  PICK A TEAMMATE";
-    let fs = (33. * scale).clamp(24., 36.);
+    let fs = 33.0;
     let m = measure_text(title, None, fs as u16, 1.);
     draw_text(
         title,
@@ -862,19 +834,15 @@ fn draw_player_pick(game: &Game, w: f32, h: f32, scale: f32) {
     draw_text(
         help,
         w * 0.5 - hm.width * 0.5,
-        h * 0.20 + 35. * scale,
-        17. * scale,
+        h * 0.20 + 35.,
+        17.,
         Color::from_rgba(207, 222, 218, 255),
     );
-    let cw = (w * 0.145).clamp(150., 215.);
-    let gap = 18. * scale;
-    let start = w * 0.5 - (cw * 5. + gap * 4.) * 0.5;
-    let mouse = vec2(mouse_position().0, mouse_position().1);
-    for i in 0..5 {
-        let p = &game.players[i];
-        let x = start + i as f32 * (cw + gap);
-        let y = h * 0.34;
-        let hover = contains_point(x, y, cw, h * 0.36, mouse);
+    let mouse = cursor_on_pitch();
+    for (i, p) in game.players.iter().take(5).enumerate() {
+        let card = player_card(i);
+        let Rect { x, y, w: cw, .. } = card;
+        let hover = card.contains(mouse);
         draw_rectangle(
             x,
             y,
@@ -900,36 +868,30 @@ fn draw_player_pick(game: &Game, w: f32, h: f32, scale: f32) {
         );
         draw_text(
             "CLICK",
-            x + 14. * scale,
-            y + 27. * scale,
-            21. * scale,
+            x + 14.,
+            y + 27.,
+            21.,
             Color::from_rgba(255, 228, 133, 255),
         );
-        draw_player_portrait(p, vec2(x + cw * 0.5, y + 61. * scale), 21. * scale, scale);
+        draw_player_portrait(p, vec2(x + cw * 0.5, y + 61.), 21.);
         let nm = if p.keeper { "GOALKEEPER" } else { p.name };
         let nmw = measure_text(nm, None, 13, 1.).width;
-        draw_text(
-            nm,
-            x + cw * 0.5 - nmw * 0.5,
-            y + 101. * scale,
-            13. * scale,
-            WHITE,
-        );
+        draw_text(nm, x + cw * 0.5 - nmw * 0.5, y + 101., 13., WHITE);
         for (row, line) in stats_summary(p).lines().enumerate() {
             let lw = measure_text(line, None, 10, 1.).width;
             draw_text(
                 line,
                 x + cw * 0.5 - lw * 0.5,
-                y + 133. * scale + row as f32 * 20. * scale,
-                10. * scale,
+                y + 133. + row as f32 * 20.,
+                10.,
                 Color::from_rgba(199, 220, 209, 255),
             );
         }
         draw_text(
             "player stats",
-            x + 12. * scale,
-            y + h * 0.36 - 16. * scale,
-            10. * scale,
+            x + 12.,
+            y + h * 0.36 - 16.,
+            10.,
             Color::from_rgba(132, 157, 149, 255),
         );
     }
@@ -939,7 +901,7 @@ fn draw_player_pick(game: &Game, w: f32, h: f32, scale: f32) {
         foot,
         w * 0.5 - fw * 0.5,
         h * 0.78,
-        14. * scale,
+        14.,
         Color::from_rgba(176, 198, 189, 255),
     );
 }
@@ -963,7 +925,7 @@ fn wrapped(text: &str, limit: usize) -> Vec<String> {
     out
 }
 
-fn draw_upgrade_pick(game: &Game, w: f32, h: f32, scale: f32) {
+fn draw_upgrade_pick(game: &Game, w: f32, h: f32) {
     overlay();
     let target = game.pending_target.unwrap_or(0);
     let p = &game.players[target];
@@ -971,7 +933,7 @@ fn draw_upgrade_pick(game: &Game, w: f32, h: f32, scale: f32) {
         "UPGRADE  ·  {}",
         if p.keeper { "GOALKEEPER" } else { p.name }
     );
-    let fs = (33. * scale).clamp(24., 36.);
+    let fs = 33.0;
     let tm = measure_text(&title, None, fs as u16, 1.);
     draw_text(
         &title,
@@ -982,20 +944,17 @@ fn draw_upgrade_pick(game: &Game, w: f32, h: f32, scale: f32) {
     );
     draw_text(
         "Choose one. Each card raises a stat and adds a special effect.",
-        w * 0.5 - 238. * scale,
-        h * 0.19 + 34. * scale,
-        16. * scale,
+        w * 0.5 - 238.,
+        h * 0.19 + 34.,
+        16.,
         Color::from_rgba(207, 222, 218, 255),
     );
-    draw_player_portrait(p, vec2(w * 0.5, h * 0.28), 18.0 * scale, scale);
-    let cw = (w * 0.25).clamp(220., 310.);
-    let gap = 20. * scale;
-    let start = w * 0.5 - (cw * 3. + gap * 2.) * 0.5;
-    let mouse = vec2(mouse_position().0, mouse_position().1);
+    draw_player_portrait(p, vec2(w * 0.5, h * 0.28), 18.0);
+    let mouse = cursor_on_pitch();
     for (i, card) in game.cards.iter().enumerate() {
-        let x = start + i as f32 * (cw + gap);
-        let y = h * 0.35;
-        let hover = contains_point(x, y, cw, h * 0.35, mouse);
+        let area = upgrade_card(i);
+        let Rect { x, y, w: cw, .. } = area;
+        let hover = area.contains(mouse);
         draw_rectangle(
             x,
             y,
@@ -1021,51 +980,40 @@ fn draw_upgrade_pick(game: &Game, w: f32, h: f32, scale: f32) {
         );
         draw_text(
             "PICK THIS",
-            x + 20. * scale,
-            y + 34. * scale,
-            14. * scale,
+            x + 20.,
+            y + 34.,
+            14.,
             Color::from_rgba(255, 228, 133, 255),
         );
-        let icon_x = x + cw - 34.0 * scale;
-        let icon_y = y + 29.0 * scale;
+        let icon_x = x + cw - 34.0;
+        let icon_y = y + 29.0;
         let icon_color = upgrade_color(card.stat);
-        draw_circle(
-            icon_x,
-            icon_y,
-            16.0 * scale,
-            Color::from_rgba(13, 27, 29, 255),
-        );
-        draw_circle_lines(icon_x, icon_y, 16.0 * scale, 2.2 * scale, icon_color);
+        draw_circle(icon_x, icon_y, 16.0, Color::from_rgba(13, 27, 29, 255));
+        draw_circle_lines(icon_x, icon_y, 16.0, 2.2, icon_color);
         let glyph = upgrade_glyph(card.stat);
         let gm = measure_text(glyph, None, 16, 1.0);
         draw_text(
             glyph,
             icon_x - gm.width * 0.5,
-            icon_y + 5.5 * scale,
-            16.0 * scale,
+            icon_y + 5.5,
+            16.0,
             icon_color,
         );
-        draw_text(
-            card.title,
-            x + 20. * scale,
-            y + 81. * scale,
-            23. * scale,
-            WHITE,
-        );
+        draw_text(card.title, x + 20., y + 81., 23., WHITE);
         for (li, line) in wrapped(card.detail, 31).iter().enumerate() {
             draw_text(
                 line,
-                x + 20. * scale,
-                y + 119. * scale + li as f32 * 23. * scale,
-                15. * scale,
+                x + 20.,
+                y + 119. + li as f32 * 23.,
+                15.,
                 Color::from_rgba(201, 220, 208, 255),
             );
         }
         draw_text(
             "PERMANENT PLAYER UPGRADE",
-            x + 20. * scale,
-            y + h * 0.35 - 20. * scale,
-            10. * scale,
+            x + 20.,
+            y + h * 0.35 - 20.,
+            10.,
             Color::from_rgba(143, 177, 157, 255),
         );
     }
@@ -1075,12 +1023,12 @@ fn draw_upgrade_pick(game: &Game, w: f32, h: f32, scale: f32) {
         foot,
         w * 0.5 - fw * 0.5,
         h * 0.78,
-        14. * scale,
+        14.,
         Color::from_rgba(176, 198, 189, 255),
     );
 }
 
-fn draw_finish(game: &Game, w: f32, h: f32, scale: f32) {
+fn draw_finish(game: &Game, w: f32, h: f32) {
     overlay();
     let won = game.winner == Some(Side::Home);
     let title = if won { "RUN COMPLETE" } else { "RUN OVER" };
@@ -1089,36 +1037,30 @@ fn draw_finish(game: &Game, w: f32, h: f32, scale: f32) {
     } else {
         Color::from_rgba(255, 164, 160, 255)
     };
-    let fs = (44. * scale).clamp(32., 50.);
+    let fs = 44.0;
     let m = measure_text(title, None, fs as u16, 1.);
     draw_text(title, w * 0.5 - m.width * 0.5, h * 0.36, fs, color);
     let score = format!("{}  -  {}", game.score[0], game.score[1]);
     let sm = measure_text(&score, None, 36, 1.);
-    draw_text(
-        &score,
-        w * 0.5 - sm.width * 0.5,
-        h * 0.47,
-        36. * scale,
-        WHITE,
-    );
+    draw_text(&score, w * 0.5 - sm.width * 0.5, h * 0.47, 36., WHITE);
     let prompt = "The run is over. Ready for one more?";
     let pm = measure_text(prompt, None, 18, 1.);
     draw_text(
         prompt,
         w * 0.5 - pm.width * 0.5,
         h * 0.60,
-        18. * scale,
+        18.,
         Color::from_rgba(205, 221, 211, 255),
     );
-    let x = w * 0.5 - 140.0 * scale;
-    let y = h * 0.67;
-    let mouse = vec2(mouse_position().0, mouse_position().1);
-    let hover = contains_point(x, y, 280.0 * scale, 48.0 * scale, mouse);
+    let mouse = cursor_on_pitch();
+    let button_area = restart_button();
+    let Rect { x, y, .. } = button_area;
+    let hover = button_area.contains(mouse);
     draw_rectangle(
         x,
         y,
-        280.0 * scale,
-        48.0 * scale,
+        280.0,
+        48.0,
         if hover {
             Color::from_rgba(206, 255, 155, 255)
         } else {
@@ -1130,19 +1072,19 @@ fn draw_finish(game: &Game, w: f32, h: f32, scale: f32) {
     draw_text(
         button,
         w * 0.5 - bm.width * 0.5,
-        y + 30.0 * scale,
-        16.0 * scale,
+        y + 30.0,
+        16.0,
         Color::from_rgba(19, 35, 24, 255),
     );
 }
 
-fn draw_goal_celebration(game: &Game, w: f32, h: f32, scale: f32) {
+fn draw_goal_celebration(game: &Game, w: f32, h: f32) {
     overlay();
     let scorer = game.kick_side.other();
     let title = ["GOOOOAL!", "ABSOLUTE SCENES!", "THE NET IS STILL SHAKING!"]
         [(game.score[scorer.idx()] as usize - 1) % 3];
     let pulse = 1.0 + (get_time() as f32 * 7.0).sin().abs() * 0.07;
-    let size = 48.0 * scale * pulse;
+    let size = 48.0 * pulse;
     let m = measure_text(title, None, size as u16, 1.0);
     draw_text(
         title,
@@ -1153,38 +1095,28 @@ fn draw_goal_celebration(game: &Game, w: f32, h: f32, scale: f32) {
     );
     let score = format!("{}  -  {}", game.score[0], game.score[1]);
     let sm = measure_text(&score, None, 27, 1.0);
-    draw_text(
-        &score,
-        w * 0.5 - sm.width * 0.5,
-        h * 0.50,
-        27.0 * scale,
-        WHITE,
-    );
+    draw_text(&score, w * 0.5 - sm.width * 0.5, h * 0.50, 27.0, WHITE);
     let line = "THE TEAM IS CELEBRATING";
     let lm = measure_text(line, None, 13, 1.0);
     draw_text(
         line,
         w * 0.5 - lm.width * 0.5,
         h * 0.57,
-        13.0 * scale,
+        13.0,
         Color::from_rgba(201, 220, 208, 255),
     );
+    draw_effects(game);
 }
 
 pub(super) fn handle_phase_click(game: &mut Game, w: f32, h: f32) -> bool {
     if !is_mouse_button_pressed(MouseButton::Left) {
         return false;
     }
-    let cursor = vec2(mouse_position().0, mouse_position().1);
+    let cursor = cursor_on_pitch();
     match game.phase {
         Phase::ChoosePlayer => {
-            let scale = (w / 1280.0).clamp(0.72, 1.15);
-            let cw = (w * 0.145).clamp(150.0, 215.0);
-            let gap = 18.0 * scale;
-            let start = w * 0.5 - (cw * 5.0 + gap * 4.0) * 0.5;
             for i in 0..5 {
-                let x = start + i as f32 * (cw + gap);
-                if contains_point(x, h * 0.34, cw, h * 0.36, cursor) {
+                if player_card(i).contains(cursor) {
                     upgrade_target(game, i + 1);
                     return true;
                 }
@@ -1192,13 +1124,8 @@ pub(super) fn handle_phase_click(game: &mut Game, w: f32, h: f32) -> bool {
         }
         Phase::GoalCelebration => {}
         Phase::ChooseUpgrade => {
-            let scale = (w / 1280.0).clamp(0.72, 1.15);
-            let cw = (w * 0.25).clamp(220.0, 310.0);
-            let gap = 20.0 * scale;
-            let start = w * 0.5 - (cw * 3.0 + gap * 2.0) * 0.5;
             for i in 0..game.cards.len() {
-                let x = start + i as f32 * (cw + gap);
-                if contains_point(x, h * 0.35, cw, h * 0.35, cursor) {
+                if upgrade_card(i).contains(cursor) {
                     let upgrade = game.cards[i];
                     if let Some(target) = game.pending_target {
                         upgrade_apply(&mut game.players[target], upgrade);
@@ -1214,14 +1141,7 @@ pub(super) fn handle_phase_click(game: &mut Game, w: f32, h: f32) -> bool {
             }
         }
         Phase::Finished => {
-            let scale = (w / 1280.0).clamp(0.72, 1.15);
-            if contains_point(
-                w * 0.5 - 140.0 * scale,
-                h * 0.67,
-                280.0 * scale,
-                48.0 * scale,
-                cursor,
-            ) {
+            if restart_button().contains(cursor) {
                 *game = Game::new(w, h);
                 game.reset_kickoff(w, h, Side::Home);
                 return true;
@@ -1233,9 +1153,7 @@ pub(super) fn handle_phase_click(game: &mut Game, w: f32, h: f32) -> bool {
 }
 
 pub(super) fn draw_game(game: &Game) {
-    let w = screen_width();
-    let h = screen_height();
-    let scale = (w / 1280.).clamp(0.72, 1.15);
+    let (w, h) = (W, H);
     draw_pitch(w, h);
     draw_text(
         super::version::GAME_VERSION,
@@ -1245,7 +1163,7 @@ pub(super) fn draw_game(game: &Game) {
         Color::from_rgba(217, 236, 217, 220),
     );
     for (i, p) in game.players.iter().enumerate() {
-        draw_player(p, i, game.selected, game.ball.carrier, scale);
+        draw_player(p, i, game.selected, game.ball.carrier);
     }
     if game.possession_grace > 0.0 {
         if let Some(i) = game.grace_carrier {
@@ -1257,27 +1175,27 @@ pub(super) fn draw_game(game: &Game) {
                 player.pos.x,
                 player.pos.y,
                 (PLAYER_R + 11.0) * pulse,
-                2.5 * scale,
+                2.5,
                 color,
             );
         }
     }
     if game.possession_note_timer > 0.0 {
         let label = &game.possession_note;
-        let font = 13.0 * scale;
+        let font = 13.0;
         let m = measure_text(label, None, font as u16, 1.0);
-        let x = w * 0.5 - m.width * 0.5 - 10.0 * scale;
-        let y = 84.0 * scale;
+        let x = w * 0.5 - m.width * 0.5 - 10.0;
+        let y = 84.0;
         draw_rectangle(
             x,
-            y - 17.0 * scale,
-            m.width + 20.0 * scale,
-            25.0 * scale,
+            y - 17.0,
+            m.width + 20.0,
+            25.0,
             Color::from_rgba(9, 27, 31, 235),
         );
         draw_text(
             label,
-            x + 10.0 * scale,
+            x + 10.0,
             y,
             font,
             Color::from_rgba(196, 255, 222, 255),
@@ -1308,32 +1226,32 @@ pub(super) fn draw_game(game: &Game) {
         2.8,
         Color::from_rgba(44, 60, 56, 255),
     );
-    draw_hud(game, w, scale);
-    draw_aim(game, scale);
-    draw_toast(game, w, h, scale);
+    draw_hud(game, w);
+    draw_aim(game);
+    draw_toast(game, w, h);
     if game.phase != Phase::GoalCelebration {
-        draw_effects(game, scale);
+        draw_effects(game);
     }
     if game.paused {
         overlay();
         let title = "PAUSED";
         let m = measure_text(title, None, 42, 1.);
-        draw_text(title, w * 0.5 - m.width * 0.5, h * 0.47, 42. * scale, WHITE);
+        draw_text(title, w * 0.5 - m.width * 0.5, h * 0.47, 42., WHITE);
         let sub = "Press P to return to the match";
         let sm = measure_text(sub, None, 16, 1.);
         draw_text(
             sub,
             w * 0.5 - sm.width * 0.5,
             h * 0.53,
-            16. * scale,
+            16.,
             Color::from_rgba(198, 218, 208, 255),
         );
     }
     match game.phase {
         Phase::Playing => {}
-        Phase::GoalCelebration => draw_goal_celebration(game, w, h, scale),
-        Phase::ChoosePlayer => draw_player_pick(game, w, h, scale),
-        Phase::ChooseUpgrade => draw_upgrade_pick(game, w, h, scale),
-        Phase::Finished => draw_finish(game, w, h, scale),
+        Phase::GoalCelebration => draw_goal_celebration(game, w, h),
+        Phase::ChoosePlayer => draw_player_pick(game, w, h),
+        Phase::ChooseUpgrade => draw_upgrade_pick(game, w, h),
+        Phase::Finished => draw_finish(game, w, h),
     }
 }

@@ -33,7 +33,7 @@ pub(super) fn upgrade_apply(p: &mut Player, u: Upgrade) {
         UpgradeEffect::TackleReach => p.tackle_reach += 9.,
         UpgradeEffect::TackleBonus => p.tackle_bonus += 0.18,
         UpgradeEffect::Sprint => p.stats.speed = (p.stats.speed + 0.4).min(10.),
-        UpgradeEffect::Recovery => p.stamina_now = 100.,
+        UpgradeEffect::Recovery => p.recovery += 0.25,
         UpgradeEffect::Awareness => p.stats.vision = (p.stats.vision + 0.4).min(10.),
         UpgradeEffect::Composure => p.stats.composure = (p.stats.composure + 0.4).min(10.),
         UpgradeEffect::KeeperDive => p.stats.dive = (p.stats.dive + 0.4).min(10.),
@@ -60,7 +60,7 @@ fn field_cards() -> Vec<Upgrade> {
         },
         Upgrade {
             title: "Bending Finish",
-            detail: "+1 Shot · shots curl in flight.",
+            detail: "+1 Shot · wide shots curl toward goal.",
             stat: Shot,
             effect: ShotCurve,
         },
@@ -84,7 +84,7 @@ fn field_cards() -> Vec<Upgrade> {
         },
         Upgrade {
             title: "Threaded Ball",
-            detail: "+1 Pass · passes bend toward teammates.",
+            detail: "+1 Pass · passes bend toward the receiver.",
             stat: Pass,
             effect: PassCurve,
         },
@@ -126,7 +126,7 @@ fn field_cards() -> Vec<Upgrade> {
         },
         Upgrade {
             title: "Deep Tank",
-            detail: "+1 Stamina · refill your sprint bar.",
+            detail: "+1 Stamina · sprint bar refills faster.",
             stat: Stamina,
             effect: Recovery,
         },
@@ -162,7 +162,7 @@ fn field_cards() -> Vec<Upgrade> {
         },
         Upgrade {
             title: "Ice in Veins",
-            detail: "+1 Composure · sharpen shot control.",
+            detail: "+1 Composure · cleaner, harder shots.",
             stat: UpgradeStat::Composure,
             effect: UpgradeEffect::Composure,
         },

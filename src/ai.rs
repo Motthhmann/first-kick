@@ -14,8 +14,8 @@ pub(super) fn nrm(v: Vec2) -> Vec2 {
         vec2(1., 0.)
     }
 }
-pub(super) fn player_speed(p: &Player, w: f32) -> f32 {
-    (106. + p.stats.speed * 14.) * (w / 1280.).clamp(0.72, 1.25)
+pub(super) fn player_speed(p: &Player) -> f32 {
+    106. + p.stats.speed * 14.
 }
 pub(super) fn goal_x(side: Side, w: f32) -> f32 {
     if side == Side::Home { w - 32. } else { 32. }
@@ -87,7 +87,7 @@ fn update_keeper(game: &mut Game, idx: usize, w: f32, h: f32, dt: f32) {
     // body inside it. The old percentage-only clamp let keepers cross its edge.
     let left = 32.0;
     let box_width = (w - 64.0) * 0.14;
-    let box_height = h * 0.43;
+    let box_height = (h - 68.0) * 0.43;
     let (legal_min_x, legal_max_x) = if side == Side::Home {
         (left + PLAYER_R, left + box_width - PLAYER_R)
     } else {
@@ -123,7 +123,8 @@ fn update_keeper(game: &mut Game, idx: usize, w: f32, h: f32, dt: f32) {
                 predicted_y - keeper.pos.y,
             ));
             keeper.dive_timer = 0.30;
-            keeper.dive_cooldown = 0.52;
+            keeper.dive_cooldown =
+                (0.52 * keeper.fatigue() / (1.0 + keeper.recovery)).max(keeper.dive_timer);
         }
     }
     let legal_min_y = h * 0.5 - box_height * 0.5 + PLAYER_R;
@@ -190,35 +191,17 @@ fn best_ai_pass(game: &Game, from: usize) -> Option<(usize, f32)> {
             continue;
         }
         let progress = delta.x * forward_sign;
-        let nearest_defender = game
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.side != side && !p.keeper)
-            .map(|(_, p)| p.pos.distance(receiver.pos))
-            .fold(300.0_f32, f32::min);
+        let nearest_defender = nearest_opponent_to(game, side, receiver.pos);
         let flight = distance / (300.0 + game.players[from].stats.pass * 18.0).max(1.0);
         let lead = receiver.pos + receiver.vel * flight.clamp(0.0, 0.34) * 0.58;
-        let openness = game
-            .players
-            .iter()
-            .filter(|p| p.side != side && !p.keeper)
-            .map(|p| p.pos.distance(lead))
-            .fold(300.0_f32, f32::min);
+        let openness = nearest_opponent_to(game, side, lead);
         let lane = lane_clearance(&game.players, from, i);
-        let pressure = game
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.side != side && !p.keeper)
-            .map(|(_, p)| p.pos.distance(game.players[from].pos))
-            .fold(500.0_f32, f32::min);
+        let pressure = nearest_opponent_to(game, side, game.players[from].pos);
         let passer = &game.players[from];
         let vision = passer.stats.vision + passer.stats.iq * 0.65;
         let forward_run = receiver.vel.x * forward_sign > 16.0;
-        let diagonal_switch =
-            (receiver.pos.y - passer.pos.y).abs() > screen_height() * 0.28 && progress > -35.0;
-        let wide_cross = is_cross_option(game, from, i, screen_width(), screen_height());
+        let diagonal_switch = (receiver.pos.y - passer.pos.y).abs() > H * 0.28 && progress > -35.0;
+        let wide_cross = is_cross_option(game, from, i, W, H);
         let score = progress * 0.14
             + openness.min(210.0) * 0.24
             + lane.min(110.0) * 0.62
@@ -307,12 +290,7 @@ fn support_run_target(game: &Game, i: usize, carrier: usize, w: f32, h: f32, bas
     for dx in [-72.0, 0.0, 82.0, 172.0, 252.0] {
         for dy in [-92.0, -48.0, 0.0, 48.0, 92.0] {
             let candidate = clamp_pitch(anchor + vec2(sign * dx, dy), w, h, PLAYER_R);
-            let opponent_space = game
-                .players
-                .iter()
-                .filter(|p| p.side != side && !p.keeper)
-                .map(|p| p.pos.distance(candidate))
-                .fold(280.0_f32, f32::min);
+            let opponent_space = nearest_opponent_to(game, side, candidate);
             let teammate_space = game
                 .players
                 .iter()
@@ -365,14 +343,14 @@ fn nearest_opponent_to(game: &Game, side: Side, point: Vec2) -> f32 {
         .fold(500.0_f32, f32::min)
 }
 
-fn ai_kick(game: &mut Game, i: usize, direction: Vec2, shot: bool, target: Option<usize>, w: f32) {
+fn ai_kick(game: &mut Game, i: usize, direction: Vec2, shot: bool, target: Option<usize>) {
     let p = &game.players[i];
     let side = p.side;
     let from = p.pos;
     let speed = if p.keeper && !shot {
         215.0 + p.stats.pass * 11.0 + p.pass_speed * 45.0
     } else if shot {
-        470.0 + p.stats.shot * 24.0
+        470.0 + p.stats.shot * 24.0 + p.composed_pace()
     } else {
         275.0 + p.stats.pass * 22.0 + p.pass_speed * 120.0
     };
@@ -386,13 +364,14 @@ fn ai_kick(game: &mut Game, i: usize, direction: Vec2, shot: bool, target: Optio
         .map(|point| nrm(point - from))
         .unwrap_or(direction);
     game.ball.pos = from + kick_direction * (PLAYER_R + BALL_R + 2.0);
-    game.ball.vel = kick_direction * speed * (w / 1280.0).clamp(0.75, 1.2);
+    game.ball.vel = kick_direction * speed;
     game.ball.carrier = None;
     game.ball.last_side = side;
     game.ball.is_shot = shot;
     game.ball.keeper_checked = false;
     game.ball.curve = curve;
     game.ball.aim_target = target;
+    game.players[i].kick_timer = 0.28;
 }
 
 fn begin_slide(game: &mut Game, i: usize, target: Vec2) {
@@ -453,7 +432,8 @@ fn resolve_slides(game: &mut Game, dt: f32) {
             .carrier
             .filter(|c| game.players[*c].side != game.players[i].side && !game.players[*c].keeper);
         if let Some(c) = carrier {
-            let reach = PLAYER_R * 2.35 + game.players[i].stats.tackle * 0.9;
+            let reach =
+                PLAYER_R * 2.35 + game.players[i].stats.tackle * 0.9 + game.players[i].tackle_reach;
             if game.players[i].pos.distance(game.players[c].pos) < reach {
                 if game.grace_carrier == Some(c) && game.possession_grace > 0.0 {
                     game.players[i].slide_timer = 0.0;
@@ -468,7 +448,9 @@ fn resolve_slides(game: &mut Game, dt: f32) {
                 let skill = game.players[i].stats.tackle + game.players[i].stats.physique * 0.35;
                 let resistance =
                     game.players[c].stats.dribble + game.players[c].stats.physique * 0.3;
-                let chance = (0.47 + (skill - resistance) * 0.03).clamp(0.25, 0.74);
+                let chance = (0.47 + (skill - resistance) * 0.03 + game.players[i].tackle_bonus
+                    - game.players[c].retention)
+                    .clamp(0.15, 0.85);
                 let victim_pos = game.players[c].pos;
                 let tackler_side = game.players[i].side;
                 if gen_range(0.0, 1.0) < chance {
@@ -539,19 +521,19 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
         let side = game.players[i].side;
         let role = game.players[i].role;
         let own_goal = vec2(goal_x(side.other(), w), h * 0.5);
-        let base = field_target(i, role, game.ball.pos, w, h, game.formation);
+        // The formation buttons belong to the player, so the away side stays balanced.
+        let formation = if side == Side::Home {
+            game.formation
+        } else {
+            0
+        };
+        let base = field_target(i, role, game.ball.pos, w, h, formation);
         let target = if let Some(c) = carrier {
             let owner_side = game.players[c].side;
             if owner_side == side {
                 if c == i {
                     let goal = vec2(goal_x(side, w), h * 0.5);
-                    let pressure = game
-                        .players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| e.side != side && !e.keeper)
-                        .map(|(_, e)| e.pos.distance(game.players[i].pos))
-                        .fold(500.0_f32, f32::min);
+                    let pressure = nearest_opponent_to(game, side, game.players[i].pos);
                     if game.players[i].decision_timer <= 0.0 {
                         game.players[i].decision_timer = gen_range(0.28, 0.43);
                         let goal_distance = game.players[i].pos.distance(goal);
@@ -574,7 +556,7 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
                             && (pressure > 66.0 || goal_distance < w * 0.20)
                         {
                             let pos = game.players[i].pos;
-                            ai_kick(game, i, nrm(vec2(goal.x, shot_y) - pos), true, None, w);
+                            ai_kick(game, i, nrm(vec2(goal.x, shot_y) - pos), true, None);
                             let phrases = ["HAVE A GO!", "TOP BINS!", "LET IT FLY!", "WHY NOT?!"];
                             game.phrase(
                                 phrases[gen_range(0, phrases.len())],
@@ -599,7 +581,7 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
                                 let receiver_pos = game.players[receiver].pos;
                                 let pos = game.players[i].pos;
                                 let crossing = is_cross_option(game, i, receiver, w, h);
-                                ai_kick(game, i, nrm(receiver_pos - pos), false, Some(receiver), w);
+                                ai_kick(game, i, nrm(receiver_pos - pos), false, Some(receiver));
                                 if crossing {
                                     let phrases = ["BACK POST!", "ACROSS THE FACE!", "IN IT GOES!"];
                                     game.phrase(
@@ -629,13 +611,7 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
                     for offset in [-0.58_f32, -0.28, 0.0, 0.28, 0.58] {
                         let dir = nrm(vec2(forward, offset));
                         let point = clamp_pitch(carrier_pos + dir * 175.0, w, h, PLAYER_R);
-                        let space = game
-                            .players
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, e)| e.side != side && !e.keeper)
-                            .map(|(_, e)| e.pos.distance(point))
-                            .fold(300.0_f32, f32::min);
+                        let space = nearest_opponent_to(game, side, point);
                         let forward_gain = (point.x - carrier_pos.x) * forward;
                         let run_score = space.min(220.0) + forward_gain * 0.42;
                         if run_score > best_space {
@@ -749,14 +725,6 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
                 }
             }
         } else {
-            let closest = (0..10)
-                .filter(|j| game.players[*j].side == side && !game.players[*j].keeper)
-                .min_by(|a, b| {
-                    game.players[*a]
-                        .pos
-                        .distance(loose_target)
-                        .total_cmp(&game.players[*b].pos.distance(loose_target))
-                });
             let pass_target = game
                 .ball
                 .aim_target
@@ -782,7 +750,7 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
                         + nrm(own_goal - game.players[receiver].pos) * 62.0;
                     base.lerp(cover, 0.60)
                 }
-            } else if closest == Some(i) {
+            } else if closest_ball_chaser(game, i, loose_target) {
                 loose_target
             } else {
                 let cover = loose_target
@@ -805,13 +773,7 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
 
         let carrying = carrier == Some(i);
         let target_distance = game.players[i].pos.distance(target);
-        let pressure = game
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.side != side && !e.keeper)
-            .map(|(_, e)| e.pos.distance(game.players[i].pos))
-            .fold(500.0_f32, f32::min);
+        let pressure = nearest_opponent_to(game, side, game.players[i].pos);
         let forward_run = carrier.is_some_and(|c| game.players[c].side == side)
             && !carrying
             && matches!(role, PlayerRole::Striker | PlayerRole::Winger);
@@ -852,11 +814,14 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
             game.players[i].sprint_burst_timer > 0.0 && game.players[i].stamina_now > 2.0;
         game.players[i].is_sprinting = sprinting;
         if sprinting {
-            game.players[i].stamina_now = (game.players[i].stamina_now - 24.0 * dt).max(0.0);
+            game.players[i].stamina_now =
+                (game.players[i].stamina_now - 24.0 * game.players[i].fatigue() * dt).max(0.0);
         } else {
-            game.players[i].stamina_now = (game.players[i].stamina_now + 12.0 * dt).min(100.0);
+            game.players[i].stamina_now = (game.players[i].stamina_now
+                + 12.0 * (1.0 + game.players[i].recovery) * dt)
+                .min(100.0);
         }
-        let base_speed = player_speed(&game.players[i], w)
+        let base_speed = player_speed(&game.players[i])
             * if carrying {
                 if sprinting { 1.20 } else { 0.93 }
             } else if sprinting {
@@ -880,8 +845,7 @@ pub(super) fn update_ai(game: &mut Game, w: f32, h: f32, dt: f32, selected: usiz
             if let Some((receiver, score)) = best_ai_pass(game, c) {
                 if score > 25.0 {
                     let direction = nrm(game.players[receiver].pos - game.players[c].pos);
-                    ai_kick(game, c, direction, false, Some(receiver), w);
-                    game.players[c].kick_timer = 0.30;
+                    ai_kick(game, c, direction, false, Some(receiver));
                     game.phrase("PLAYING OUT!", Some(c), game.players[c].pos, WHITE);
                 }
             }

@@ -1,6 +1,6 @@
 # Five-a-side Roguelite prototype
 
-Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.4.0.0`.
+Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.4.1.0`.
 
 ## Run
 
@@ -17,7 +17,11 @@ cargo build --release
 .\target\release\five_a_side_roguelite.exe
 ```
 
-The release build is at `target/release/five_a_side_roguelite.exe`. Cargo downloads Macroquad the first time it builds.
+The release build is at `target/release/five_a_side_roguelite.exe`. If `.cargo/config.toml` sets a `target-dir`, look in that folder instead. Cargo downloads Macroquad the first time it builds.
+
+The match always plays on the same 1280x800 pitch. Resizing the window scales the whole picture, so speeds and aiming never change. Minimising the window holds the match.
+
+Run the tests with `cargo test`.
 
 ## Controls
 

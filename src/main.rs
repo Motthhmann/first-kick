@@ -8,14 +8,29 @@ mod version;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 
+// The match always runs on this fixed-size pitch; the window only scales the picture.
+const W: f32 = 1280.0;
+const H: f32 = 800.0;
 const PLAYER_R: f32 = 18.0;
 const BALL_R: f32 = 10.5;
+
+// Scale and top-left offset that fit the whole pitch, centred, inside the window.
+fn fit_pitch(window_w: f32, window_h: f32) -> (f32, Vec2) {
+    let scale = (window_w / W).min(window_h / H);
+    let offset = vec2(window_w - W * scale, window_h - H * scale) * 0.5;
+    (scale, offset)
+}
+
+fn cursor_on_pitch() -> Vec2 {
+    let (scale, offset) = fit_pitch(screen_width(), screen_height());
+    (Vec2::from(mouse_position()) - offset) / scale
+}
 
 fn window_conf() -> Conf {
     Conf {
         window_title: format!("{}  |  First Kick", version::GAME_VERSION),
-        window_width: 1280,
-        window_height: 800,
+        window_width: W as i32,
+        window_height: H as i32,
         window_resizable: true,
         high_dpi: true,
         ..Default::default()
@@ -152,6 +167,7 @@ struct Player {
     tackle_reach: f32,
     tackle_bonus: f32,
     retention: f32,
+    recovery: f32,
     slide_dir: Vec2,
     slide_timer: f32,
     slide_cooldown: f32,
@@ -210,6 +226,7 @@ impl Player {
             tackle_reach: 0.,
             tackle_bonus: 0.,
             retention: 0.,
+            recovery: 0.,
             slide_dir: Vec2::ZERO,
             slide_timer: 0.,
             slide_cooldown: 0.,
@@ -231,6 +248,16 @@ impl Player {
             dive_cooldown: 0.,
             upgrade_marks: Vec::new(),
         }
+    }
+
+    // 1.0 at an average stamina of 5; lower is better.
+    fn fatigue(&self) -> f32 {
+        1.4 - self.stats.stamina * 0.08
+    }
+
+    // Extra shot pace from composure, zero at an average 5.
+    fn composed_pace(&self) -> f32 {
+        (self.stats.composure - 5.0) * 12.0
     }
 }
 
@@ -753,18 +780,29 @@ fn place_players(players: &mut [Player], w: f32, h: f32) {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let mut game = Game::new(screen_width(), screen_height());
-    game.reset_kickoff(screen_width(), screen_height(), Side::Home);
+    macroquad::rand::srand(macroquad::miniquad::date::now() as u64);
+    let mut game = Game::new(W, H);
+    game.reset_kickoff(W, H, Side::Home);
     loop {
+        let (window_w, window_h) = (screen_width(), screen_height());
+        // A minimised window reports about 1x1: hold the match until it is back.
+        if window_w < 200.0 || window_h < 200.0 {
+            next_frame().await;
+            continue;
+        }
+        let (scale, _) = fit_pitch(window_w, window_h);
+        set_camera(&Camera2D {
+            target: vec2(W, H) * 0.5,
+            zoom: vec2(2.0 * scale / window_w, 2.0 * scale / window_h),
+            ..Default::default()
+        });
+
         // A gentler match tempo leaves room to read runs, passes, and the mouse aim cue.
         let dt = get_frame_time().min(0.04) * 0.66;
-        let w = screen_width();
-        let h = screen_height();
-
-        let click_handled = render::handle_phase_click(&mut game, w, h);
-        if !click_handled && game.phase == Phase::Playing {
-            controls::handle_inputs(&mut game, w, h, dt);
-            gameplay::update_game(&mut game, dt, w, h);
+        if !render::handle_phase_click(&mut game, W, H) {
+            controls::handle_inputs(&mut game, W, H, dt);
+            let (movement, sprint) = controls::movement_input();
+            gameplay::update_game(&mut game, movement, sprint, dt, W, H);
         }
 
         render::draw_game(&game);
