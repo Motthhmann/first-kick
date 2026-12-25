@@ -16,6 +16,7 @@ $folder = Join-Path $root 'dist\FirstKick'
 New-Item -ItemType Directory -Force "$folder\licences" | Out-Null
 Copy-Item "$target\release\five_a_side_roguelite.exe" "$folder\FirstKick.exe" -Force
 Copy-Item assets\licences\* "$folder\licences" -Force
+Copy-Item LICENSE "$folder\LICENSE.txt" -Force
 Set-Content "$folder\README.txt" -Encoding utf8 -Value @"
 First Kick $version
 
@@ -23,7 +24,8 @@ Run FirstKick.exe. Nothing to install.
 If Windows warns about an unknown publisher: More info, then Run anyway.
 Controls and rules are under Help in the main menu.
 
-Made by motthhmann (github.com/motthhmann)
+Made by motthhmann (github.com/motthhmann), with the support of Claude by Anthropic.
+Free and open source under the MIT licence.
 "@
 
 $zip = Join-Path $root "dist\FirstKick-$version-windows.zip"

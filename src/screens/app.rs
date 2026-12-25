@@ -1,12 +1,13 @@
 //! The game around the match: which screen is open, the run in progress and the
 //! options that carry over between them.
 use crate::results::Go;
+use crate::seed::Seed;
 use crate::settings::Settings;
+use crate::sound::Sounds;
 use crate::squad::Loadout;
 use crate::team_sheet::Board;
 use crate::ui::Ui;
 use crate::*;
-use macroquad::rand::gen_range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Screen {
@@ -34,17 +35,25 @@ pub(crate) struct App {
     /// The other team's table is open at full time.
     pub(crate) theirs: bool,
     pub(crate) help_page: usize,
+    pub(crate) settings_page: usize,
     pub(crate) licence: usize,
     pub(crate) scroll: f32,
     pub(crate) quit: bool,
+    pub(crate) sounds: Sounds,
+}
+
+/// The line-up with the names a seed gives it.
+fn named(loadout: &Loadout, seed: &Seed) -> Loadout {
+    let mut loadout = loadout.clone();
+    loadout.rename_all(seed);
+    loadout
 }
 
 /// Two computer teams, so the menu shows the game itself.
 fn demo_match(settings: &Settings) -> Game {
-    let mut fixtures = teams::draw_fixtures();
-    fixtures.swap(2, gen_range(0, RUN_LENGTH));
-    let mut demo = Game::start(&Loadout::with_new_names(), settings, fixtures);
-    demo.stage = 3;
+    let seed = Seed::random();
+    let mut demo = Game::start(&named(&Loadout::default(), &seed), settings, seed);
+    demo.stage = gen_range(1, RUN_LENGTH + 1);
     teams::line_up(&mut demo);
     demo.autoplay = true;
     demo.settings.shouts = false;
@@ -55,11 +64,13 @@ fn demo_match(settings: &Settings) -> Game {
 impl App {
     pub(crate) fn new() -> Self {
         let (settings, loadout) = settings::load();
+        let seed = Seed::random();
+        let loadout = named(&loadout, &seed);
         Self {
             ui: Ui::default(),
             screen: Screen::Menu,
             back: Screen::Menu,
-            game: Game::start(&loadout, &settings, teams::draw_fixtures()),
+            game: Game::start(&loadout, &settings, seed),
             demo: demo_match(&settings),
             demo_view: 0.5,
             loadout,
@@ -67,9 +78,11 @@ impl App {
             board: Board::default(),
             theirs: false,
             help_page: 0,
+            settings_page: 0,
             licence: 0,
             scroll: 0.0,
             quit: false,
+            sounds: Sounds::default(),
         }
     }
 
@@ -88,16 +101,18 @@ impl App {
         self.open(Screen::Menu);
     }
 
-    pub(crate) fn new_run(&mut self) {
-        self.game = Game::start(&self.loadout, &self.settings, teams::draw_fixtures());
+    /// Back to the team sheet for a run with this seed.
+    pub(crate) fn new_run(&mut self, seed: Seed) {
+        self.loadout = named(&self.loadout, &seed);
+        self.game = Game::start(&self.loadout, &self.settings, seed);
         self.board = Board::default();
         self.open(Screen::Match);
     }
 
     /// The line-up changed before the first match: build the squad again.
     pub(crate) fn rebuild_squad(&mut self) {
-        let fixtures = self.game.fixtures;
-        self.game = Game::start(&self.loadout, &self.settings, fixtures);
+        let seed = self.game.seed.clone();
+        self.game = Game::start(&self.loadout, &self.settings, seed);
     }
 
     pub(crate) fn save(&self) {
@@ -165,7 +180,8 @@ impl App {
         match results::show(&mut self.ui, game, &mut self.theirs) {
             Go::Stay => {}
             Go::Menu => self.open(Screen::Menu),
-            Go::NewRun => self.new_run(),
+            Go::NewRun => self.new_run(Seed::random()),
+            Go::SameSeed => self.new_run(self.game.seed.clone()),
         }
     }
 
@@ -187,12 +203,28 @@ impl App {
         if self.screen != Screen::Match || self.game.phase != Phase::Playing {
             self.ui.fade_in();
         }
+        self.play_sounds();
+    }
+
+    fn play_sounds(&mut self) {
+        let mut cues = std::mem::take(&mut self.ui.cues);
+        cues.append(&mut self.game.cues);
+        // The match behind the menu is only watched.
+        self.demo.cues.clear();
+        self.sounds.play(&cues, &self.settings);
+        let level = if self.screen == Screen::Match {
+            sound::excitement(&self.game)
+        } else {
+            0.12
+        };
+        self.sounds.crowd(level, &self.settings);
     }
 }
 
 pub(crate) async fn play() {
     macroquad::rand::srand(macroquad::miniquad::date::now() as u64);
     let mut app = App::new();
+    app.sounds = Sounds::load().await;
     if app.settings.fullscreen {
         set_fullscreen(true);
     }

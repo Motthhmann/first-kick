@@ -1,6 +1,8 @@
 //! Colours, text and widgets shared by every screen. Widgets draw themselves and
 //! report clicks in one call, so each layout is written down once.
 use crate::*;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 // One neutral ramp, three text colours and one accent: the yellow of a training bib,
 // which is also the ring round the player you control.
@@ -32,25 +34,59 @@ pub(crate) fn fade(color: Color, alpha: f32) -> Color {
 }
 
 thread_local! {
-    static FONT: Font =
-        load_ttf_font_from_bytes(include_bytes!("../../assets/fonts/Barlow-SemiBold.ttf")).unwrap();
+    // One font for each size of letter, so each has its own small sheet of letters.
+    // Macroquad's sheet doubles by accident now and then, and it is sent to the graphics
+    // card again for every new letter met while drawing. With all sizes on one sheet that
+    // took gigabytes. Here a sheet is small and filled before the first drawing from it.
+    static FONTS: RefCell<BTreeMap<u16, Font>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+// Runs `with` on the font for this size, which has every letter of `text` ready.
+fn lettered<T>(text: &str, pixels: f32, with: impl FnOnce(&Font) -> T) -> T {
+    let pixels = pixels as u16;
+    FONTS.with_borrow_mut(|fonts| {
+        let font = fonts.entry(pixels).or_insert_with(|| {
+            let bytes = include_bytes!("../../assets/fonts/Barlow-SemiBold.ttf");
+            let font = load_ttf_font_from_bytes(bytes).unwrap();
+            if pixels <= 80 {
+                font.populate_font_cache(&(' '..='~').collect::<Vec<_>>(), pixels);
+            }
+            font
+        });
+        font.populate_font_cache(&text.chars().collect::<Vec<_>>(), pixels);
+        with(font)
+    })
 }
 
 // Glyph height in window pixels for a size on the pitch, so text stays sharp when
-// the picture is scaled. Quarter steps limit how many sizes are cached.
+// the picture is scaled.
 fn glyph_pixels(size: f32) -> f32 {
     let zoom = (fit_pitch(screen_width(), screen_height()).0 * 4.0).ceil() / 4.0;
-    (size * zoom).round().max(1.0)
+    cached_size(size * zoom)
+}
+
+// Every size of a letter is kept in memory for good, so text that grows or is made to
+// fit has to share a few sizes. The rest is scaling, which nobody sees at this height.
+fn cached_size(pixels: f32) -> f32 {
+    let step = match pixels {
+        p if p <= 20.0 => 1.0,
+        p if p <= 40.0 => 2.0,
+        p if p <= 80.0 => 8.0,
+        _ => 32.0,
+    };
+    ((pixels / step).round() * step).clamp(1.0, 192.0)
 }
 
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
     let pixels = glyph_pixels(size);
-    FONT.with(|font| measure_text(text, Some(font), pixels as u16, size / pixels).width)
+    lettered(text, pixels, |font| {
+        measure_text(text, Some(font), pixels as u16, size / pixels).width
+    })
 }
 
 pub(crate) fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
     let pixels = glyph_pixels(size);
-    FONT.with(|font| {
+    lettered(text, pixels, |font| {
         draw_text_ex(
             text,
             x,
@@ -212,8 +248,6 @@ pub(crate) enum Look {
     /// The one action a screen is for.
     Primary,
     Plain,
-    /// The option in use.
-    Chosen,
     Disabled,
 }
 
@@ -240,6 +274,11 @@ pub(crate) struct Ui {
     focus: Option<usize>,
     count: usize,
     last_mouse: Vec2,
+    // The widget under the mouse or the keyboard focus, in this frame and the last.
+    over: Option<usize>,
+    was_over: Option<usize>,
+    /// Sounds to play this frame.
+    pub(crate) cues: Vec<Cue>,
 }
 
 impl Ui {
@@ -262,6 +301,12 @@ impl Ui {
     /// Moves the keyboard focus over the widgets counted in the last frame.
     pub(crate) fn begin(&mut self) {
         let count = std::mem::take(&mut self.count);
+        let over = self.over.take();
+        // Not for whatever happens to be under the mouse when a screen opens.
+        if over.is_some() && over != self.was_over && self.age > 0.12 {
+            self.cues.push(Cue::Tick);
+        }
+        self.was_over = over;
         if self.mouse.distance(self.last_mouse) > 2.0 || self.pressed {
             self.focus = None;
             self.last_mouse = self.mouse;
@@ -281,19 +326,32 @@ impl Ui {
         self.age = 0.0;
         self.focus = None;
         self.count = 0;
+        self.over = None;
         self.pressed = false;
         self.enter = false;
     }
 
     /// Any area that can be pressed.
     pub(crate) fn hit(&mut self, area: Rect) -> Hit {
+        self.press(area, Cue::Click)
+    }
+
+    /// The same with its own sound.
+    pub(crate) fn press(&mut self, area: Rect, cue: Cue) -> Hit {
         let focus = self.focus == Some(self.count);
-        self.count += 1;
         let hover = area.contains(self.mouse);
+        if hover || focus {
+            self.over = Some(self.count);
+        }
+        self.count += 1;
+        let clicked = (hover && self.pressed) || (focus && self.enter);
+        if clicked {
+            self.cues.push(cue);
+        }
         Hit {
             hover,
             focus,
-            clicked: (hover && self.pressed) || (focus && self.enter),
+            clicked,
         }
     }
 
@@ -309,11 +367,11 @@ impl Ui {
             );
             return false;
         }
-        let hit = self.hit(area);
+        let back = matches!(label, "Back" | "Main menu");
+        let hit = self.press(area, if back { Cue::Back } else { Cue::Click });
         let (fill, ink) = match (look, hit.hover) {
             (Look::Primary, false) => (ACCENT, INK),
             (Look::Primary, true) => (Color::from_hex(0xffe97c), INK),
-            (Look::Chosen, _) => (TEXT, INK),
             (_, true) => (HOVER, TEXT),
             _ => (RAISED, TEXT),
         };
@@ -344,7 +402,7 @@ impl Ui {
                 width,
                 area.h - 8.0,
             );
-            let hit = self.hit(cell);
+            let hit = self.press(cell, Cue::Toggle);
             if i == current {
                 round_rect(cell, 6.0, TEXT);
             } else if hit.hover {
@@ -400,6 +458,18 @@ pub(crate) fn focus_ring(area: Rect, radius: f32, hit: Hit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_are_kept_in_few_sizes_close_to_the_wanted_one() {
+        let mut sizes = std::collections::BTreeSet::new();
+        for n in 80..2000 {
+            let wanted = n as f32 * 0.1;
+            let size = cached_size(wanted);
+            sizes.insert(size as u32);
+            assert!((size / wanted - 1.0).abs() < 0.2, "{wanted} became {size}");
+        }
+        assert!(sizes.len() < 34, "{} sizes", sizes.len());
+    }
 
     const A: Rect = Rect::new(0.0, 0.0, 10.0, 10.0);
     const B: Rect = Rect::new(20.0, 0.0, 10.0, 10.0);

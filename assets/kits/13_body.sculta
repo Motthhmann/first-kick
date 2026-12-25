@@ -1,0 +1,2 @@
+l = sphere(1.0, segs=64) | intersect(box(2,4,4,at=(-1,0,0))) | mat("yellow", color=(0.86,0.52,0.08), roughness=0.8)
+r = sphere(1.0, segs=64) | intersect(box(2,4,4,at=(1,0,0))) | mat("blue", color=(0.15,0.36,0.72), roughness=0.8)

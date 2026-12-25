@@ -75,7 +75,10 @@ pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
         .zip(EXTRA_DEFENDER_SHARE)
         .map(|((i, distance), share)| fill_rate(&game.players[*i], *distance) * share * effort(*i))
         .sum();
-    let dribbling = (1.0 + (game.players[c].stats.dribble - 5.0) * 0.09).max(0.5);
+    let holder = &game.players[c];
+    let flying = holder.is_sprinting && holder.has(Ability::Wings);
+    let fill = fill * if flying { 0.55 } else { 1.0 };
+    let dribbling = (1.0 + (holder.stats.dribble - 5.0) * 0.09).max(0.5);
     game.pressure += fill / dribbling * dt;
     if game.pressure >= max_pressure(&game.players[c]) {
         game.stats.teams[game.players[winner].side.idx()].pressure_wins += 1;
@@ -85,6 +88,7 @@ pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
 
 fn win_ball(game: &mut Game, winner: usize, loser: usize) {
     let spot = game.players[loser].pos;
+    game.cue(Cue::Tackle);
     game.players[winner].record.tackles += 1;
     game.players[loser].record.lost += 1;
     on_duel(game, winner, loser);
@@ -116,17 +120,24 @@ fn begin_slide(game: &mut Game, i: usize, target: Vec2, power: f32) {
     }
     p.slide_dir = nrm(target - p.pos);
     p.slide_power = power;
-    p.slide_timer = 0.30;
+    p.slide_timer = if p.has(Ability::JetSlide) { 0.40 } else { 0.30 };
     p.slide_cooldown = 1.20;
+    game.cue(Cue::Slide);
     game.stats.teams[game.players[i].side.idx()].slides += 1;
 }
 
-pub(crate) fn slide_tackle(game: &mut Game, power: f32) {
-    let target = game
-        .ball
-        .carrier
-        .map(|c| game.players[c].pos)
-        .unwrap_or(game.ball.pos);
+/// Where a slide by the selected player goes: at the ball, or toward the cursor if
+/// they prefer to aim it themselves.
+pub(crate) fn slide_target(game: &Game, cursor: Vec2) -> Vec2 {
+    if game.settings.slide_to_cursor {
+        return cursor;
+    }
+    let carrier = game.ball.carrier.map(|c| game.players[c].pos);
+    carrier.unwrap_or(game.ball.pos)
+}
+
+pub(crate) fn slide_tackle(game: &mut Game, power: f32, cursor: Vec2) {
+    let target = slide_target(game, cursor);
     begin_slide(game, game.selected, target, power);
 }
 
@@ -165,7 +176,8 @@ pub(crate) fn resolve_slides(game: &mut Game, dt: f32) {
         let p = &mut game.players[i];
         p.slide_timer = (p.slide_timer - dt).max(0.0);
         p.facing = p.slide_dir;
-        p.vel = p.slide_dir * (390.0 + 110.0 * p.slide_power);
+        let jet = if p.has(Ability::JetSlide) { 1.25 } else { 1.0 };
+        p.vel = p.slide_dir * (390.0 + 110.0 * p.slide_power) * jet;
         p.pos += p.vel * dt;
         let (side, pos) = (p.side, p.pos);
         let reach = PLAYER_R * 2.35 + p.stats.tackle * 0.9 + p.tackle_reach;
@@ -196,7 +208,8 @@ pub(crate) fn resolve_slides(game: &mut Game, dt: f32) {
         // tackled in the moment they receive it.
         let skilful = victim.dribble_timer > 0.0 && victim.dribble_move != Move::Burst;
         let near = pos.distance(victim.pos) < reach;
-        let contact = near && !skilful && game.possession_grace <= 0.0;
+        let above = victim.is_sprinting && victim.has(Ability::Archangel);
+        let contact = near && !skilful && !above && game.possession_grace <= 0.0;
         if contact {
             game.pressure += slide_hit(&game.players[i], game.players[i].slide_power);
             game.players[i].slide_timer = 0.0;

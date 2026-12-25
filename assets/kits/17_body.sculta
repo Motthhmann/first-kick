@@ -1,0 +1,2 @@
+body = sphere(1.0, segs=64) | mat("gold", color=(0.66,0.42,0.06), metallic=0.2, roughness=0.3)
+sash = sphere(1.010, segs=64) | intersect(box(3.4,3,0.16) | rot(0,38,0) | move(0,0,-0.30)) | cut(box(4,4,2,at=(0,0,0.98))) | mat("sash", color=(0.62,0.08,0.26), roughness=0.5)

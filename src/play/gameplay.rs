@@ -29,6 +29,9 @@ fn score_goal(game: &mut Game, side: Side) {
         if game.ball.slow_motion {
             abilities::add_feat(game, kicker, Ability::BulletTime);
         }
+        if game.ball.full_power {
+            abilities::add_feat(game, kicker, Ability::RoboLeg);
+        }
     }
     game.kick_side = side.other();
     game.ball.carrier = None;
@@ -53,7 +56,13 @@ fn score_goal(game: &mut Game, side: Side) {
         game.next_phase = Phase::Playing;
     }
     game.phase = Phase::GoalCelebration;
-    game.celebration_timer = 3.8;
+    game.celebration_timer = celebration::LENGTH;
+    game.cue(Cue::Net);
+    game.cue(if side == Side::Home {
+        Cue::Cheer
+    } else {
+        Cue::Groan
+    });
     let cheers = [
         "GET IN!",
         "WHAT A HIT!",
@@ -188,6 +197,7 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, mut sprin
         };
         sprint |= way.length() > 45.0;
     }
+    let carrying = game.ball.carrier == Some(selected);
     let player = &mut game.players[selected];
     if player.stun_timer > 0.0 {
         steer(player, Vec2::ZERO, 1900.0, dt);
@@ -207,7 +217,8 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, mut sprin
         let pace = charging * if can_sprint { 1.45 } else { 1. };
         steer(player, movement * player_speed(player) * pace, 1900.0, dt);
         if can_sprint && !free {
-            player.stamina_now = (player.stamina_now - 29. * player.fatigue() * dt).max(0.);
+            let cost = 29. * player.sprint_cost(carrying);
+            player.stamina_now = (player.stamina_now - cost * dt).max(0.);
         } else {
             player.stamina_now =
                 (player.stamina_now + 10. * (1.0 + player.recovery) * dt).min(100.);
@@ -224,11 +235,13 @@ pub(crate) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
     }
     update_effects(game, dt);
     if game.phase == Phase::GoalCelebration {
-        game.celebration_timer -= dt;
+        celebration::update(game, dt);
         if game.celebration_timer <= 0.0 {
             game.phase = game.next_phase;
-            if game.phase == Phase::Playing {
-                game.reset_kickoff(game.kick_side);
+            match game.phase {
+                Phase::Playing => game.reset_kickoff(game.kick_side),
+                Phase::FullTime => game.cue(Cue::FullTime),
+                _ => {}
             }
         }
         return;
@@ -240,6 +253,7 @@ pub(crate) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
     if game.time_left <= 0. && !game.overtime {
         if game.score[0] == game.score[1] {
             game.overtime = true;
+            game.cue(Cue::Overtime);
             game.toast("Level at full time: next goal wins");
         } else {
             let winner = if game.score[0] > game.score[1] {
@@ -248,6 +262,7 @@ pub(crate) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
                 Side::Away
             };
             game.phase = finish_match(game, winner);
+            game.cue(Cue::FullTime);
             return;
         }
     }
@@ -322,10 +337,15 @@ fn move_ball(game: &mut Game, dt: f32) {
         None => ball.vel *= slowed,
     }
     let bounce = if ball.banks { 1.0 } else { 0.72 };
+    let mut thud = false;
     if ball.pos.y < 36. + BALL_R || ball.pos.y > H - 36. - BALL_R {
+        thud = ball.vel.y.abs() > 90.0;
         ball.vel.y *= -bounce;
         ball.bend_to = None;
         ball.pos.y = ball.pos.y.clamp(36. + BALL_R, H - 36. - BALL_R);
+    }
+    if thud {
+        game.cue(Cue::Wall);
     }
     if let Some(fake) = &mut game.fake_ball {
         fake.pos += fake.vel * dt;
@@ -354,6 +374,10 @@ fn touch_players(game: &mut Game, previous: Vec2) {
     for (i, p) in game.players.iter().enumerate() {
         // A kicker cannot touch the ball again until it has left their feet.
         if p.kick_timer > 0.0 || (p.stun_timer > 0.0 && !p.keeper) {
+            continue;
+        }
+        // A railgun shot does not stop for anyone but the keeper, until it is spent.
+        if game.ball.piercing && game.ball.vel.length() > 250.0 && !p.keeper {
             continue;
         }
         // A high pass is out of reach until it comes down. Keepers reach higher.
@@ -404,6 +428,7 @@ fn touch_players(game: &mut Game, previous: Vec2) {
         game.ball.wobble = false;
         game.ball.aim_target = None;
         game.players[i].flash_timer = 0.12;
+        game.cue(Cue::Block);
         game.spark_burst(point, Color::from_rgba(240, 250, 255, 230), 5);
     } else {
         game.ball.pos = point;
@@ -435,11 +460,27 @@ fn cross_goal_line(game: &mut Game, previous: Vec2, bounce: f32) {
                 (12.0, Side::Home)
             };
             ball.pos = vec2(line + depth, y);
-            score_goal(game, scorer);
+            let keeper = if scorer == Side::Home { 9 } else { 4 };
+            if !abilities::claw_away(game, keeper) {
+                score_goal(game, scorer);
+            }
             return;
         }
     }
     if (ball.pos.y - H * 0.5).abs() >= half {
+        let hit = ball.pos.x < left + BALL_R || ball.pos.x > right - BALL_R;
+        if hit && ball.vel.length() > 90.0 {
+            // The post rings out, the boards behind it only thud.
+            let post = (ball.pos.y - H * 0.5).abs() < half + BALL_R + 6.0;
+            let spot = ball.pos;
+            game.cue(if post { Cue::Post } else { Cue::Wall });
+            if post {
+                let white = Color::from_rgba(242, 250, 234, 255);
+                game.spark_burst(spot, white, 8);
+                game.phrase("OFF THE POST!", None, spot, white);
+            }
+        }
+        let ball = &mut game.ball;
         if ball.pos.x < left + BALL_R {
             ball.vel.x = ball.vel.x.abs() * bounce;
             ball.pos.x = left + BALL_R;
@@ -450,6 +491,7 @@ fn cross_goal_line(game: &mut Game, previous: Vec2, bounce: f32) {
             ball.bend_to = None;
         }
     }
+    let ball = &mut game.ball;
     ball.pos.x = ball.pos.x.clamp(20.0, W - 20.0);
 }
 
@@ -655,6 +697,34 @@ mod tests {
         run(&mut game, Vec2::ZERO, 400);
         assert!(game.phase == Phase::Playing && game.score == [0, 1]);
         assert!(game.players[game.ball.carrier.unwrap()].side == Side::Home);
+    }
+
+    #[test]
+    fn a_railgun_shot_goes_through_people_but_can_be_picked_up_once_it_stops() {
+        let mut game = striker_at(vec2(500.0, 120.0));
+        game.players[0].abilities.push(Ability::Railgun);
+        game.players[8].pos = vec2(640.0, 120.0);
+        let shot = Kick::shot(vec2(1000.0, 120.0), 700.0);
+        game.kick(
+            0,
+            Kick {
+                full_power: true,
+                ..shot
+            },
+        );
+        run(&mut game, Vec2::ZERO, 20);
+        assert!(game.ball.pos.x > 640.0, "stopped at {}", game.ball.pos.x);
+        // Left lying about, somebody comes and gets it.
+        let ball = game.ball.pos;
+        game.ball.vel = Vec2::ZERO;
+        game.players[1].pos = ball + vec2(60.0, 0.0);
+        for _ in 0..200 {
+            run(&mut game, Vec2::ZERO, 1);
+            if game.ball.carrier.is_some() {
+                return;
+            }
+        }
+        panic!("nobody could pick the ball up");
     }
 
     #[test]

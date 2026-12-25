@@ -1,0 +1,7 @@
+_a = sweep(ellipse2d(0.055,0.055), bezier([(0.30,-0.2,0.88),(0.42,-0.2,1.30),(0.80,-0.2,1.40)], segs=14), cap="round")
+a1 = _a | mat("stalk", color=(0.24,0.54,0.26), roughness=0.3)
+a2 = _a | mirror(x) | mat("stalk2", color=(0.24,0.54,0.26), roughness=0.3)
+b1 = sphere(0.17) | move(0.82,-0.2,1.42) | mat("bulb", color=(0.86,0.50,0.98), roughness=0.1)
+b2 = sphere(0.17) | move(-0.82,-0.2,1.42) | mat("bulb2", color=(0.86,0.50,0.98), roughness=0.1)
+eye = sphere(0.22, segs=32) | move(0,-0.94,0.62) | mat("eye", color=(0.96,0.97,0.94), roughness=0.2)
+iris = sphere(0.12, segs=32) | move(0,-1.10,0.64) | mat("iris", color=(0.08,0.10,0.10), roughness=0.1)

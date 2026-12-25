@@ -1,10 +1,11 @@
 //! Everything shown when play stops: a goal, the upgrade picks, the result of a match
 //! and the summary of a run.
 use crate::abilities::evolution;
+use crate::cosmetics::Choice;
 use crate::record::{Record, best_player, rating_of};
 use crate::render::{
-    ability_line, draw_effects, draw_portrait, quality_color, role_color, side_color, stat_list,
-    upgrade_color,
+    ability_line, draw_full_figure, draw_portrait, draw_role_badge, quality_color, role_color,
+    stat_list, upgrade_color,
 };
 use crate::squad::archetype;
 use crate::ui::draw_text;
@@ -18,11 +19,13 @@ pub(crate) enum Go {
     Stay,
     Menu,
     NewRun,
+    /// The same opponents, names and cards once more.
+    SameSeed,
 }
 
 pub(crate) fn show(ui: &mut Ui, game: &mut Game, theirs: &mut bool) -> Go {
     match game.phase {
-        Phase::GoalCelebration => goal(game),
+        Phase::GoalCelebration => celebration::show(ui, game),
         Phase::ChoosePlayer => player_pick(ui, game),
         Phase::ChooseUpgrade => upgrade_pick(ui, game),
         Phase::FullTime => full_time(ui, game, theirs),
@@ -32,41 +35,6 @@ pub(crate) fn show(ui: &mut Ui, game: &mut Game, theirs: &mut bool) -> Go {
     Go::Stay
 }
 
-fn goal(game: &Game) {
-    cover(fade(BASE, 0.74));
-    let side = game.kick_side.other();
-    let ours = side == Side::Home;
-    let (title, below) = match game.last_goal {
-        Some((scorer, assist)) => {
-            let p = &game.players[scorer];
-            draw_portrait(p, vec2(W * 0.5, H * 0.28), 62.0);
-            let from = assist.map(|a| format!("Set up by {}", game.players[a].name));
-            (format!("{} scores", p.name), from.unwrap_or_default())
-        }
-        None => ("Own goal".to_owned(), String::new()),
-    };
-    draw_centered(&title, W * 0.5, H * 0.49, 64.0, side_color(game, side));
-    draw_centered(&below, W * 0.5, H * 0.545, LARGE, SOFT);
-    let score = format!("{} - {}", game.score[0], game.score[1]);
-    draw_centered(&score, W * 0.5, H * 0.65, 72.0, TEXT);
-    let lines = if ours {
-        [
-            "Pick an upgrade next",
-            "The net is still shaking",
-            "They will hear that next door",
-        ]
-    } else {
-        [
-            "No upgrade for conceding",
-            "Go and get it back",
-            "That one hurt",
-        ]
-    };
-    let line = lines[(game.score[side.idx()] as usize).saturating_sub(1) % 3];
-    draw_centered(line, W * 0.5, H * 0.72, 24.0, SOFT);
-    draw_effects(game);
-}
-
 fn title_block(title: &str, below: &str) {
     draw_centered(title, W * 0.5, 92.0, 48.0, TEXT);
     draw_centered(below, W * 0.5, 130.0, 24.0, SOFT);
@@ -74,7 +42,7 @@ fn title_block(title: &str, below: &str) {
 
 // A card that can be pressed: one surface step up when the mouse or keyboard is on it.
 fn card(ui: &mut Ui, area: Rect) -> bool {
-    let hit = ui.hit(area);
+    let hit = ui.press(area, Cue::Card);
     let on = hit.hover || hit.focus;
     round_rect(area, 14.0, if on { RAISED } else { PANEL });
     let edge = if on { fade(TEXT, 0.45) } else { LINE };
@@ -113,10 +81,11 @@ fn player_pick(ui: &mut Ui, game: &mut Game) {
         let clicked = card(ui, area);
         let p = &game.players[i];
         let middle = area.x + area.w * 0.5;
-        draw_portrait(p, vec2(middle, area.y + 56.0), 32.0);
+        draw_portrait(p, vec2(middle, area.y + 60.0), 27.0);
         draw_centered(p.name, middle, area.y + 124.0, 28.0, TEXT);
         let kind = archetype(p.role).name;
         draw_centered(kind, middle, area.y + 148.0, 19.0, role_color(p.role));
+        draw_role_badge(p.role, vec2(area.x + 28.0, area.y + 28.0), 12.0);
         draw_stat_list(p, area.x + 18.0, area.y + 188.0, area.w - 36.0, 25.0);
         rule(area.x + 18.0, area.y + 432.0, area.w - 36.0);
         for (row, ability) in p.abilities.iter().rev().take(3).enumerate() {
@@ -147,60 +116,52 @@ fn upgrade_pick(ui: &mut Ui, game: &mut Game) {
     let target = game.pending_target.unwrap_or(0);
     let p = &game.players[target];
     let kind = archetype(p.role).name;
-    draw_portrait(p, vec2(W * 0.5, 78.0), 30.0);
-    let title = format!("Pick a card for {}", p.name);
-    draw_centered(&title, W * 0.5, 158.0, 44.0, TEXT);
+    let foot = if game.win_pick {
+        "Then on to the next team"
+    } else {
+        "Then play goes on"
+    };
+    title_block(&format!("Pick a card for {}", p.name), foot);
     let mut picked = None;
     for (i, c) in game.cards.iter().enumerate() {
-        let area = Rect::new(46.0 + i as f32 * 404.0, 200.0, 380.0, 440.0);
+        let area = Rect::new(46.0 + i as f32 * 404.0, 168.0, 380.0, 540.0);
         if card(ui, area) {
             picked = Some(*c);
         }
         let color = quality_color(c.quality);
         let x = area.x + 24.0;
         for pip in 0..c.quality {
-            draw_circle(x + 7.0 + pip as f32 * 20.0, area.y + 36.0, 6.0, color);
+            draw_circle(x + 7.0 + pip as f32 * 20.0, area.y + 32.0, 6.0, color);
         }
         let after = x + c.quality as f32 * 20.0 + 6.0;
-        draw_text(
-            &format!("Quality {}", c.quality),
-            after,
-            area.y + 42.0,
-            BODY,
-            color,
-        );
+        let quality = format!("Quality {}", c.quality);
+        draw_text(&quality, after, area.y + 38.0, BODY, color);
         if is_favoured(p.role, c) {
             let label = format!("{kind} card");
-            draw_right(
-                &label,
-                area.x + area.w - 24.0,
-                area.y + 42.0,
-                18.0,
-                role_color(p.role),
-            );
+            let right = area.x + area.w - 24.0;
+            draw_right(&label, right, area.y + 38.0, 18.0, role_color(p.role));
         }
-        draw_text(c.title, x, area.y + 104.0, 38.0, TEXT);
-        round_rect(
-            Rect::new(x, area.y + 120.0, 56.0, 4.0),
-            2.0,
-            upgrade_color(c.stat),
-        );
-        let mut y = area.y + 162.0;
+        // The player as they would look with it.
+        let mut look = p.clone();
+        look.outfit[c.look.slot as usize] = Choice::Card(look.cards.len());
+        look.cards.push(*c);
+        let middle = area.x + area.w * 0.5;
+        draw_full_figure(&look, vec2(middle, area.y + 156.0), 46.0);
+        draw_centered(c.look.name, middle, area.y + 254.0, 18.0, MUTED);
+
+        draw_text(c.title, x, area.y + 306.0, 38.0, TEXT);
+        let stripe = Rect::new(x, area.y + 320.0, 56.0, 4.0);
+        round_rect(stripe, 2.0, upgrade_color(c.stat));
+        let mut y = area.y + 358.0;
         for (text, color) in [(c.detail, SOFT), (c.drawback, BAD)] {
-            y = paragraph(text, x, y, area.w - 48.0, 24.0, color) + 8.0;
+            y = paragraph(text, x, y, area.w - 48.0, 23.0, color) + 6.0;
         }
         if let Some(next) = c.ability.and_then(evolution) {
-            let gold = quality_color(4);
             let line = format!("Evolves when you {}", next.task);
-            draw_text(&line, x, area.y + area.h - 26.0, 18.0, gold);
+            let bottom = area.y + area.h - 24.0;
+            draw_text(&line, x, bottom, 18.0, quality_color(4));
         }
     }
-    let foot = if game.win_pick {
-        "Then on to the next team"
-    } else {
-        "Then play goes on"
-    };
-    draw_centered(foot, W * 0.5, 690.0, BODY, MUTED);
     let Some(upgrade) = picked else {
         return;
     };
@@ -366,9 +327,12 @@ pub(crate) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
         rule(area.x + 16.0, y, area.w - 32.0);
         let p = row.player;
         draw_portrait(p, vec2(area.x + 46.0, y + 40.0), 17.0);
-        draw_text(p.name, area.x + 84.0, y + 34.0, 22.0, TEXT);
-        let after = area.x + 94.0 + text_width(p.name, 22.0);
-        draw_text(archetype(p.role).name, after, y + 34.0, SMALL, SOFT);
+        // Up to the rating, however long the name is.
+        let room = rating_at - 26.0 - area.x - 84.0 - 32.0;
+        let size = (22.0 * room / text_width(p.name, 22.0)).min(22.0);
+        draw_text(p.name, area.x + 84.0, y + 34.0, size, TEXT);
+        let after = area.x + 100.0 + text_width(p.name, size);
+        draw_role_badge(p.role, vec2(after, y + 27.0), 8.0);
         let upgrades = upgrade_names(p);
         let none = if p.side == Side::Home {
             "No upgrades yet"
@@ -398,7 +362,7 @@ pub(crate) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
     }
 }
 
-/// The six teams of the run with the scores so far. The next one has a ring.
+/// The teams of the run with the scores so far. The next one has a ring.
 pub(crate) fn draw_fixtures(game: &Game, x: f32, y: f32, gap: f32, radius: f32) {
     for (n, team) in game.fixtures.iter().enumerate() {
         let center = vec2(x + n as f32 * gap, y);
@@ -497,8 +461,9 @@ fn award(x: f32, label: &str, value: String, p: &Player) {
     panel(area);
     draw_text(label, x + 20.0, area.y + 32.0, SMALL, SOFT);
     draw_text(&value, x + 20.0, area.y + 74.0, 38.0, TEXT);
-    draw_right(p.name, x + 216.0, area.y + 72.0, 22.0, TEXT);
-    draw_portrait(p, vec2(x + 252.0, area.y + 60.0), 18.0);
+    let size = (22.0 * 120.0 / text_width(p.name, 22.0)).min(22.0);
+    draw_right(p.name, x + 206.0, area.y + 72.0, size, TEXT);
+    draw_portrait(p, vec2(x + 246.0, area.y + 58.0), 16.0);
 }
 
 fn summary(ui: &mut Ui, game: &Game) -> Go {
@@ -512,7 +477,7 @@ fn summary(ui: &mut Ui, game: &Game) -> Go {
     let title = if complete { "Run complete" } else { "Run over" };
     draw_text(title, 32.0, 68.0, TITLE, TEXT);
     let below = match game.winner {
-        _ if complete => "Beat all six teams".to_owned(),
+        _ if complete => format!("Beat all {RUN_LENGTH} teams"),
         Some(Side::Away) => format!(
             "Lost to {} in match {} of {RUN_LENGTH}",
             game.opponent().name,
@@ -521,7 +486,7 @@ fn summary(ui: &mut Ui, game: &Game) -> Go {
         _ => format!("Stopped after winning {won} of {RUN_LENGTH} matches"),
     };
     draw_text(&below, 32.0, 100.0, BODY, SOFT);
-    draw_fixtures(game, 760.0, 66.0, 88.0, 24.0);
+    draw_fixtures(game, 748.0, 58.0, 66.0, 18.0);
 
     let five = &game.players[..5];
     let most = |value: fn(&Record) -> f32| {
@@ -559,6 +524,20 @@ fn summary(ui: &mut Ui, game: &Game) -> Go {
         Look::Plain,
     ) {
         return Go::Menu;
+    }
+    draw_text("Seed", 244.0, 758.0, SMALL, MUTED);
+    let seed = game.seed.text();
+    draw_text(seed, 286.0, 760.0, LARGE, TEXT);
+    let after = 306.0 + text_width(seed, LARGE);
+    if ui.button(Rect::new(after, 728.0, 112.0, 48.0), "Copy", Look::Plain) {
+        macroquad::miniquad::window::clipboard_set(seed);
+    }
+    if ui.button(
+        Rect::new(W - 520.0, 728.0, 212.0, 48.0),
+        "Same seed again",
+        Look::Plain,
+    ) {
+        return Go::SameSeed;
     }
     if ui.button(
         Rect::new(W - 292.0, 728.0, 260.0, 48.0),

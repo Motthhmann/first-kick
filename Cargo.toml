@@ -1,7 +1,11 @@
 [package]
 name = "five_a_side_roguelite"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 
 [dependencies]
-macroquad = "0.4"
+macroquad = { version = "0.4", features = ["audio"] }
+
+# Whole matches are played in the tests, which takes a minute without this.
+[profile.test]
+opt-level = 1

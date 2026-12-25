@@ -16,6 +16,15 @@ pub(crate) enum Ability {
     Airmail,
     OnAString,
     Interceptor,
+    LongShot,
+    JetSlide,
+    Cactus,
+    Slipstream,
+    FoxInTheBox,
+    Captain,
+    CounterPunch,
+    TargetMan,
+    Octopus,
     // Quality 3
     Knuckleball,
     Phantom,
@@ -24,6 +33,12 @@ pub(crate) enum Ability {
     Bulldozer,
     Snowball,
     RushKeeper,
+    RoboLeg,
+    Wings,
+    Vampire,
+    Magnet,
+    HotPotato,
+    NineLives,
     // Quality 4
     ChaosBall,
     HallOfMirrors,
@@ -32,6 +47,12 @@ pub(crate) enum Ability {
     WreckingBall,
     Avalanche,
     TotalFootball,
+    Railgun,
+    Archangel,
+    VampireLord,
+    BlackHole,
+    Inferno,
+    CatKing,
 }
 
 pub(crate) struct Evolution {
@@ -50,6 +71,12 @@ pub(crate) fn evolution(ability: Ability) -> Option<Evolution> {
         Bulldozer => (WreckingBall, 6, "flatten 6 opponents"),
         Snowball => (Avalanche, 5, "win 5 duels"),
         RushKeeper => (TotalFootball, 3, "complete 3 passes upfield"),
+        RoboLeg => (Railgun, 2, "score 2 full-power goals"),
+        Wings => (Archangel, 4, "beat 4 defenders"),
+        Vampire => (VampireLord, 5, "win 5 duels"),
+        Magnet => (BlackHole, 5, "pick up 5 loose balls"),
+        HotPotato => (Inferno, 8, "complete 8 passes"),
+        NineLives => (CatKing, 6, "make 6 saves"),
         _ => return None,
     };
     Some(Evolution { into, feats, task })
@@ -89,6 +116,7 @@ pub(crate) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
         let (name, pos) = (p.name, p.pos);
         let gold = Color::from_rgba(255, 214, 102, 255);
         game.specialty_phrase("READY TO EVOLVE!", Some(i), pos, gold);
+        game.cue(Cue::Evolve);
         game.toast(&format!("Give {name} your next upgrade to evolve it"));
     }
 }
@@ -159,6 +187,94 @@ pub(crate) fn update_abilities(game: &mut Game, dt: f32) {
         nutmeg(game, i);
         bulldoze(game, i);
         carry_knock(game, i, dt);
+        game.players[i].aura = aura(game, i);
+    }
+    pull_loose_ball(game, dt);
+}
+
+// How long a team is quicker after winning the ball, with Counter Punch.
+const COUNTER_SECONDS: f32 = 3.0;
+
+/// How much faster or slower the people around them make a player.
+fn aura(game: &Game, i: usize) -> f32 {
+    let p = &game.players[i];
+    let attacking = game.ball.last_side == p.side;
+    let mut share = 0.0;
+    if attacking && p.has(Ability::CounterPunch) && game.since_turnover < COUNTER_SECONDS {
+        share += 0.18;
+    }
+    let captain = game.ball.carrier.map(|c| &game.players[c]);
+    if captain.is_some_and(|c| c.side == p.side && c.has(Ability::Captain)) {
+        share += 0.10;
+    }
+    let hole = |o: &Player| o.side != p.side && o.has(Ability::BlackHole);
+    let mut others = game.players.iter();
+    if others.any(|o| hole(o) && o.pos.distance(p.pos) < 130.0) {
+        share -= 0.25;
+    }
+    share
+}
+
+/// Magnet: a loose ball nearby rolls to them. Passes on their way to somebody and
+/// shots are left alone.
+fn pull_loose_ball(game: &mut Game, dt: f32) {
+    let ball = &game.ball;
+    if ball.carrier.is_some() || ball.is_shot || ball.flight > 0.0 || ball.age < 0.3 {
+        return;
+    }
+    let reach = |p: &Player| p.pos.distance(ball.pos);
+    let near = game
+        .players
+        .iter()
+        .filter(|p| p.has(Ability::Magnet) && p.stun_timer <= 0.0 && reach(p) < 120.0)
+        .filter(|p| {
+            ball.aim_target
+                .is_none_or(|t| game.players[t].side != p.side)
+        })
+        .min_by(|a, b| reach(a).total_cmp(&reach(b)));
+    if let Some(p) = near {
+        let pull = nrm(p.pos - ball.pos) * 260.0;
+        game.ball.vel += (pull - game.ball.vel) * (4.0 * dt).min(1.0);
+    }
+}
+
+/// A keeper with a life left claws the ball off the line instead of conceding.
+pub(crate) fn claw_away(game: &mut Game, keeper: usize) -> bool {
+    let k = &mut game.players[keeper];
+    if k.lives == 0 {
+        return false;
+    }
+    k.lives -= 1;
+    let out = k.side.sign();
+    k.pos = vec2(game.ball.pos.x + out * 26.0, game.ball.pos.y);
+    k.vel = Vec2::ZERO;
+    k.flash_timer = 0.15;
+    let pos = k.pos;
+    game.ball = Ball {
+        pos: pos + vec2(out * 34.0, 0.0),
+        vel: vec2(out * 430.0, if pos.y > H * 0.5 { 260.0 } else { -260.0 }),
+        last_side: game.players[keeper].side,
+        kicker: Some(keeper),
+        kick_pos: pos,
+        ..Default::default()
+    };
+    game.players[keeper].kick_timer = 0.25;
+    let color = Color::from_rgba(255, 214, 140, 255);
+    game.specialty_phrase("NOT TODAY!", Some(keeper), pos, color);
+    game.spark_burst(pos, color, 16);
+    game.cue(Cue::Save);
+    true
+}
+
+/// Counts a save toward Nine Lives, and toward another life for the cat king.
+pub(crate) fn on_save(game: &mut Game, keeper: usize) {
+    add_feat(game, keeper, Ability::NineLives);
+    let k = &mut game.players[keeper];
+    k.saves_banked += 1;
+    if k.has(Ability::CatKing) && k.saves_banked.is_multiple_of(4) {
+        k.lives += 1;
+        let pos = k.pos;
+        game.rare_phrase("ONE MORE LIFE!", Some(keeper), pos, WHITE);
     }
 }
 
@@ -240,8 +356,27 @@ fn carry_knock(game: &mut Game, i: usize, dt: f32) {
     }
 }
 
-/// Snowball: each duel won adds speed until one is lost.
+/// Snowball: each duel won adds speed until one is lost. Vampires drain the loser,
+/// and a cactus hurts whoever takes the ball off them.
 pub(crate) fn on_duel(game: &mut Game, winner: usize, loser: usize) {
+    if game.players[winner].has(Ability::Vampire) {
+        let lord = game.players[winner].has(Ability::VampireLord);
+        let victim = &mut game.players[loser];
+        let drunk = victim.stamina_now.min(45.0);
+        victim.stamina_now -= drunk;
+        let p = &mut game.players[winner];
+        p.stamina_now = (p.stamina_now + 45.0).min(100.0);
+        if lord {
+            p.blood = (p.blood + 1.0).min(8.0);
+        }
+        add_feat(game, winner, Ability::Vampire);
+    }
+    if game.players[loser].has(Ability::Cactus) {
+        game.players[winner].stun_timer = 0.45;
+        let pos = game.players[winner].pos;
+        let green = Color::from_rgba(160, 230, 140, 255);
+        game.rare_phrase("SPIKY!", Some(winner), pos, green);
+    }
     if game.players[winner].has(Ability::Snowball) {
         let p = &mut game.players[winner];
         p.snowball = (p.snowball + 1.0).min(8.0);

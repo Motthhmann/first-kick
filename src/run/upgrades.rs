@@ -1,8 +1,9 @@
 //! Upgrade cards. Quality 1 is a stat boost, 2 a trade or a small ability, 3 an
 //! ability that changes play, and 4 an evolved quality 3. Quality 5 is reserved
 //! for secret upgrades and is never offered yet.
+use crate::cosmetics::{Cosmetic, looks as l};
 use crate::*;
-use macroquad::rand::gen_range;
+use macroquad::rand::RandGenerator;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Upgrade {
@@ -10,10 +11,12 @@ pub(crate) struct Upgrade {
     pub(crate) detail: &'static str,
     pub(crate) drawback: &'static str,
     pub(crate) quality: u8,
-    keeper: bool,
+    pub(crate) keeper: bool,
     /// Picks the card's colour, and which archetypes are dealt it most.
     pub(crate) stat: UpgradeStat,
     pub(crate) ability: Option<Ability>,
+    /// What whoever takes it wears from then on.
+    pub(crate) look: Cosmetic,
     apply: fn(&mut Player),
 }
 
@@ -29,6 +32,7 @@ const fn stats(
     detail: &'static str,
     keeper: bool,
     stat: UpgradeStat,
+    look: Cosmetic,
     apply: fn(&mut Player),
 ) -> Upgrade {
     Upgrade {
@@ -39,10 +43,12 @@ const fn stats(
         keeper,
         stat,
         ability: None,
+        look,
         apply,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn ability(
     quality: u8,
     title: &'static str,
@@ -51,6 +57,7 @@ const fn ability(
     keeper: bool,
     stat: UpgradeStat,
     ability: Ability,
+    look: Cosmetic,
 ) -> Upgrade {
     Upgrade {
         title,
@@ -60,6 +67,7 @@ const fn ability(
         keeper,
         stat,
         ability: Some(ability),
+        look,
         apply: |_| {},
     }
 }
@@ -67,13 +75,14 @@ const fn ability(
 use Ability as A;
 use UpgradeStat as S;
 
-const CARDS: &[Upgrade] = &[
+pub(crate) const CARDS: &[Upgrade] = &[
     // ---- Quality 1, outfield
     stats(
         "Driven Finish",
         "+1 Shot. Harder shots that home in on goal more.",
         false,
         S::Shot,
+        l::RED_BOOTS,
         |p| {
             add(&mut p.stats.shot, 1.0);
             p.shot_power += 0.20;
@@ -84,6 +93,7 @@ const CARDS: &[Upgrade] = &[
         "+1 Shot. Unlocks curled shots: drag sideways while you aim.",
         false,
         S::Shot,
+        l::CURLED_BOOTS,
         |p| {
             add(&mut p.stats.shot, 1.0);
             p.shot_curve += 20.0;
@@ -94,6 +104,7 @@ const CARDS: &[Upgrade] = &[
         "+1 Dribble. Pressure builds slower.",
         false,
         S::Dribble,
+        l::SLIPPERS,
         |p| {
             add(&mut p.stats.dribble, 1.0);
             p.control += 4.0;
@@ -104,6 +115,7 @@ const CARDS: &[Upgrade] = &[
         "+1 Pass. Harder passes that home in on teammates more.",
         false,
         S::Pass,
+        l::SHIRT_AND_TIE,
         |p| {
             add(&mut p.stats.pass, 1.0);
             p.pass_speed += 0.20;
@@ -114,6 +126,7 @@ const CARDS: &[Upgrade] = &[
         "+1 Tackle. Presses from further away.",
         false,
         S::Tackle,
+        l::MUDDY_KNEES,
         |p| {
             add(&mut p.stats.tackle, 1.0);
             p.tackle_reach += 9.0;
@@ -124,19 +137,28 @@ const CARDS: &[Upgrade] = &[
         "+1 Physique. Bigger pressure bar.",
         false,
         S::Physique,
+        l::LIFTING_BELT,
         |p| {
             add(&mut p.stats.physique, 1.0);
             p.retention += 0.12;
         },
     ),
-    stats("Quickstep", "+1.5 Speed.", false, S::Speed, |p| {
-        add(&mut p.stats.speed, 1.5);
-    }),
+    stats(
+        "Quickstep",
+        "+1.5 Speed.",
+        false,
+        S::Speed,
+        l::RUNNING_SHOES,
+        |p| {
+            add(&mut p.stats.speed, 1.5);
+        },
+    ),
     stats(
         "Deep Tank",
         "+1 Stamina. Sprint bar refills faster.",
         false,
         S::Stamina,
+        l::WATER_TANK,
         |p| {
             add(&mut p.stats.stamina, 1.0);
             p.recovery += 0.25;
@@ -147,6 +169,7 @@ const CARDS: &[Upgrade] = &[
         "+1 Vision. Unlocks passes that bend around opponents.",
         false,
         S::Vision,
+        l::MONOCLE,
         |p| {
             add(&mut p.stats.vision, 1.0);
             p.pass_curve += 18.0;
@@ -157,8 +180,73 @@ const CARDS: &[Upgrade] = &[
         "+2 Composure. Cleaner, harder shots.",
         false,
         S::Composure,
+        l::SHADES,
         |p| {
             add(&mut p.stats.composure, 2.0);
+        },
+    ),
+    stats(
+        "Street Smarts",
+        "+1 Dribble and +1 IQ.",
+        false,
+        S::Dribble,
+        l::BACKWARDS_CAP,
+        |p| {
+            add(&mut p.stats.dribble, 1.0);
+            add(&mut p.stats.iq, 1.0);
+        },
+    ),
+    stats(
+        "Shin Pads",
+        "+1 Tackle and +0.5 Physique.",
+        false,
+        S::Tackle,
+        l::SHIN_PADS,
+        |p| {
+            add(&mut p.stats.tackle, 1.0);
+            add(&mut p.stats.physique, 0.5);
+        },
+    ),
+    stats(
+        "Second Wind",
+        "+1.5 Stamina.",
+        false,
+        S::Stamina,
+        l::SWEATBAND,
+        |p| add(&mut p.stats.stamina, 1.5),
+    ),
+    stats(
+        "Study Hall",
+        "+1 Vision and +1 IQ. Picks out better passes.",
+        false,
+        S::Vision,
+        l::GLASSES,
+        |p| {
+            add(&mut p.stats.vision, 1.0);
+            add(&mut p.stats.iq, 1.0);
+        },
+    ),
+    stats(
+        "Team Player",
+        "+1 Pass and +1 Composure.",
+        false,
+        S::Pass,
+        l::FOAM_FINGER,
+        |p| {
+            add(&mut p.stats.pass, 1.0);
+            add(&mut p.stats.composure, 1.0);
+        },
+    ),
+    stats(
+        "Lucky Socks",
+        "+0.5 Shot, Dribble, Pass and Speed.",
+        false,
+        S::Speed,
+        l::ODD_SOCKS,
+        |p| {
+            for stat in [S::Shot, S::Dribble, S::Pass, S::Speed] {
+                add(p.stats.get_mut(stat), 0.5);
+            }
         },
     ),
     // ---- Quality 1, keeper
@@ -167,6 +255,7 @@ const CARDS: &[Upgrade] = &[
         "+1.5 Dive. Dives cover more goal.",
         true,
         S::Dive,
+        l::GOGGLES,
         |p| {
             add(&mut p.stats.dive, 1.5);
         },
@@ -176,6 +265,7 @@ const CARDS: &[Upgrade] = &[
         "+1.5 Hands. Holds more shots.",
         true,
         S::Hands,
+        l::GLOVES,
         |p| {
             add(&mut p.stats.hands, 1.5);
         },
@@ -185,6 +275,7 @@ const CARDS: &[Upgrade] = &[
         "+2 Height. Longer reach.",
         true,
         S::Height,
+        l::TOP_HAT,
         |p| {
             add(&mut p.stats.height, 2.0);
         },
@@ -194,6 +285,7 @@ const CARDS: &[Upgrade] = &[
         "+1.5 Agility. Moves across goal faster.",
         true,
         S::Agility,
+        l::BALLET_SHOES,
         |p| {
             add(&mut p.stats.agility, 1.5);
         },
@@ -203,6 +295,7 @@ const CARDS: &[Upgrade] = &[
         "+1.5 Reaction. Reads shots sooner.",
         true,
         S::Reaction,
+        l::LIGHTNING_ROD,
         |p| {
             add(&mut p.stats.reaction, 1.5);
         },
@@ -212,27 +305,61 @@ const CARDS: &[Upgrade] = &[
         "+1 Stamina. Gets up from dives faster.",
         true,
         S::Stamina,
+        l::PLASTER,
         |p| {
             add(&mut p.stats.stamina, 1.0);
             p.recovery += 0.25;
         },
     ),
+    stats(
+        "Sticky Gum",
+        "+1 Hands and +0.5 Reaction.",
+        true,
+        S::Hands,
+        l::BUBBLE_GUM,
+        |p| {
+            add(&mut p.stats.hands, 1.0);
+            add(&mut p.stats.reaction, 0.5);
+        },
+    ),
+    stats(
+        "Long Throw",
+        "+2 Pass. Starts attacks from the goal line.",
+        true,
+        S::Pass,
+        l::BASEBALL_GLOVE,
+        |p| add(&mut p.stats.pass, 2.0),
+    ),
     // ---- Quality 2
     Upgrade {
         quality: 2,
         drawback: "-3 Physique.",
-        ..stats("Glass Cannon", "+4 Shot.", false, S::Shot, |p| {
-            add(&mut p.stats.shot, 4.0);
-            add(&mut p.stats.physique, -3.0);
-        })
+        ..stats(
+            "Glass Cannon",
+            "+4 Shot.",
+            false,
+            S::Shot,
+            l::GLASS_CANNONS,
+            |p| {
+                add(&mut p.stats.shot, 4.0);
+                add(&mut p.stats.physique, -3.0);
+            },
+        )
     },
     Upgrade {
         quality: 2,
         drawback: "-3 Stamina.",
-        ..stats("Speed Demon", "+3 Speed.", false, S::Speed, |p| {
-            add(&mut p.stats.speed, 3.0);
-            add(&mut p.stats.stamina, -3.0);
-        })
+        ..stats(
+            "Speed Demon",
+            "+3 Speed.",
+            false,
+            S::Speed,
+            l::DEVIL_HORNS,
+            |p| {
+                add(&mut p.stats.speed, 3.0);
+                add(&mut p.stats.stamina, -3.0);
+            },
+        )
     },
     Upgrade {
         quality: 2,
@@ -242,6 +369,7 @@ const CARDS: &[Upgrade] = &[
             "+3 Tackle and +2 Physique.",
             false,
             S::Tackle,
+            l::BRICKS,
             |p| {
                 add(&mut p.stats.tackle, 3.0);
                 add(&mut p.stats.physique, 2.0);
@@ -257,6 +385,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Pass,
         A::GiveAndGo,
+        l::ROLLER_SKATES,
     ),
     ability(
         2,
@@ -266,6 +395,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Shot,
         A::BankShot,
+        l::BOWLER,
     ),
     ability(
         2,
@@ -275,6 +405,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Dribble,
         A::Nutmeg,
+        l::ACORN_CAP,
     ),
     ability(
         2,
@@ -284,6 +415,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Tackle,
         A::Reckless,
+        l::CRASH_HELMET,
     ),
     ability(
         2,
@@ -293,6 +425,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Composure,
         A::FirstTime,
+        l::STOPWATCH,
     ),
     ability(
         2,
@@ -302,6 +435,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Pass,
         A::Airmail,
+        l::PROPELLER_CAP,
     ),
     ability(
         2,
@@ -311,6 +445,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Vision,
         A::OnAString,
+        l::YARN_SCARF,
     ),
     ability(
         2,
@@ -320,6 +455,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Tackle,
         A::Interceptor,
+        l::SATELLITE_DISH,
     ),
     ability(
         2,
@@ -329,6 +465,7 @@ const CARDS: &[Upgrade] = &[
         true,
         S::Hands,
         A::BigPunch,
+        l::BOXING_GLOVES,
     ),
     ability(
         2,
@@ -338,6 +475,130 @@ const CARDS: &[Upgrade] = &[
         true,
         S::Pass,
         A::Quarterback,
+        l::GRIDIRON_HELMET,
+    ),
+    Upgrade {
+        quality: 2,
+        drawback: "-3 Composure.",
+        ..stats(
+            "Triple Espresso",
+            "+2 Speed and +2 Stamina.",
+            false,
+            S::Stamina,
+            l::COFFEE_CUP,
+            |p| {
+                add(&mut p.stats.speed, 2.0);
+                add(&mut p.stats.stamina, 2.0);
+                add(&mut p.stats.composure, -3.0);
+            },
+        )
+    },
+    Upgrade {
+        quality: 2,
+        drawback: "-2 Physique.",
+        ..stats(
+            "Egghead",
+            "+3 Vision, +2 IQ and +1 Pass.",
+            false,
+            S::Vision,
+            l::BIG_BRAIN,
+            |p| {
+                add(&mut p.stats.vision, 3.0);
+                add(&mut p.stats.iq, 2.0);
+                add(&mut p.stats.pass, 1.0);
+                add(&mut p.stats.physique, -2.0);
+            },
+        )
+    },
+    ability(
+        2,
+        "Long Shot",
+        "Shots from far out fly 20% faster.",
+        "",
+        false,
+        S::Shot,
+        A::LongShot,
+        l::SCOPE_EYE,
+    ),
+    ability(
+        2,
+        "Fox in the Box",
+        "Shots from close to goal home in on it twice as hard.",
+        "",
+        false,
+        S::Composure,
+        A::FoxInTheBox,
+        l::FOX_EARS,
+    ),
+    ability(
+        2,
+        "Jet Slide",
+        "Slide tackles go much faster and further.",
+        "",
+        false,
+        S::Tackle,
+        A::JetSlide,
+        l::JETPACK,
+    ),
+    ability(
+        2,
+        "Cactus",
+        "Whoever takes the ball off you is hurt and stands still for a moment.",
+        "",
+        false,
+        S::Physique,
+        A::Cactus,
+        l::CACTUS,
+    ),
+    ability(
+        2,
+        "Slipstream",
+        "Sprinting without the ball costs half the stamina.",
+        "",
+        false,
+        S::Stamina,
+        A::Slipstream,
+        l::AERO_HELMET,
+    ),
+    ability(
+        2,
+        "Counter Punch",
+        "18% faster for three seconds after your team wins the ball.",
+        "",
+        false,
+        S::Speed,
+        A::CounterPunch,
+        l::SPRING_GLOVES,
+    ),
+    ability(
+        2,
+        "Captain",
+        "The whole team runs 10% faster while you have the ball.",
+        "",
+        false,
+        S::Iq,
+        A::Captain,
+        l::CAPTAINS_HAT,
+    ),
+    ability(
+        2,
+        "Target Man",
+        "Passes to you home in twice as hard, and teammates look for you first.",
+        "",
+        false,
+        S::Physique,
+        A::TargetMan,
+        l::BULLSEYE,
+    ),
+    ability(
+        2,
+        "Octopus",
+        "Arms reach 40% further.",
+        "",
+        true,
+        S::Height,
+        A::Octopus,
+        l::TENTACLES,
     ),
     // ---- Quality 3
     ability(
@@ -348,6 +609,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Shot,
         A::Knuckleball,
+        l::STONE_FISTS,
     ),
     ability(
         3,
@@ -357,6 +619,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Dribble,
         A::Phantom,
+        l::PHANTOM_MASK,
     ),
     ability(
         3,
@@ -366,6 +629,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Composure,
         A::BulletTime,
+        l::CLOCK,
     ),
     ability(
         3,
@@ -375,6 +639,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Vision,
         A::Maestro,
+        l::CONDUCTOR,
     ),
     ability(
         3,
@@ -384,6 +649,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Physique,
         A::Bulldozer,
+        l::DOZER_BLADE,
     ),
     ability(
         3,
@@ -393,6 +659,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Speed,
         A::Snowball,
+        l::SNOW_HAT,
     ),
     Upgrade {
         apply: |p| {
@@ -410,6 +677,79 @@ const CARDS: &[Upgrade] = &[
             true,
             S::Agility,
             A::RushKeeper,
+            l::HERO_CAPE,
+        )
+    },
+    ability(
+        3,
+        "Robo Leg",
+        "Full-power shots fly 30% faster.",
+        "Shots take a third longer to charge.",
+        false,
+        S::Shot,
+        A::RoboLeg,
+        l::ROBO_LEG,
+    ),
+    ability(
+        3,
+        "Wings",
+        "Pressure builds almost half as fast while you sprint with the ball.",
+        "Sprinting costs 30% more stamina.",
+        false,
+        S::Speed,
+        A::Wings,
+        l::WINGS,
+    ),
+    Upgrade {
+        apply: |p| add(&mut p.stats.pass, -1.0),
+        ..ability(
+            3,
+            "Vampire",
+            "Each duel you win drains the loser's stamina into yours.",
+            "-1 Pass.",
+            false,
+            S::Tackle,
+            A::Vampire,
+            l::VAMPIRE_CAPE,
+        )
+    },
+    Upgrade {
+        apply: |p| add(&mut p.stats.speed, -1.0),
+        ..ability(
+            3,
+            "Magnet",
+            "Loose balls nearby roll to your feet.",
+            "-1 Speed.",
+            false,
+            S::Iq,
+            A::Magnet,
+            l::MAGNET,
+        )
+    },
+    ability(
+        3,
+        "Hot Potato",
+        "Every pass your team completes in a row adds 7% to your next shot, up to 35%.",
+        "Losing the ball cools it down.",
+        false,
+        S::Pass,
+        A::HotPotato,
+        l::FLAME_HAIR,
+    ),
+    Upgrade {
+        apply: |p| {
+            add(&mut p.stats.hands, -1.0);
+            p.lives = p.lives.max(1);
+        },
+        ..ability(
+            3,
+            "Nine Lives",
+            "Claws the first goal of every match off the line.",
+            "-1 Hands.",
+            true,
+            S::Reaction,
+            A::NineLives,
+            l::CAT_EARS,
         )
     },
     // ---- Quality 4
@@ -421,6 +761,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Shot,
         A::ChaosBall,
+        l::CHAOS_FISTS,
     ),
     ability(
         4,
@@ -430,6 +771,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Dribble,
         A::HallOfMirrors,
+        l::MIRROR_MASK,
     ),
     ability(
         4,
@@ -439,6 +781,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Composure,
         A::FrozenMoment,
+        l::FROZEN_CLOCK,
     ),
     ability(
         4,
@@ -448,6 +791,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Vision,
         A::Puppeteer,
+        l::PUPPETEER,
     ),
     ability(
         4,
@@ -457,6 +801,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Physique,
         A::WreckingBall,
+        l::WRECKING_BALL,
     ),
     ability(
         4,
@@ -466,6 +811,7 @@ const CARDS: &[Upgrade] = &[
         false,
         S::Speed,
         A::Avalanche,
+        l::MOUNTAIN,
     ),
     ability(
         4,
@@ -475,6 +821,67 @@ const CARDS: &[Upgrade] = &[
         true,
         S::Agility,
         A::TotalFootball,
+        l::GOLDEN_CAPE,
+    ),
+    ability(
+        4,
+        "Railgun",
+        "Full-power shots go straight through defenders, and keepers cannot hold them.",
+        "",
+        false,
+        S::Shot,
+        A::Railgun,
+        l::RAILGUN_LEGS,
+    ),
+    ability(
+        4,
+        "Archangel",
+        "Slides pass underneath you while you sprint.",
+        "",
+        false,
+        S::Speed,
+        A::Archangel,
+        l::ARCHANGEL_WINGS,
+    ),
+    ability(
+        4,
+        "The Count",
+        "Each duel you win also adds 3% speed for the rest of the match.",
+        "",
+        false,
+        S::Tackle,
+        A::VampireLord,
+        l::BAT_WINGS,
+    ),
+    ability(
+        4,
+        "Black Hole",
+        "Opponents close to you are 25% slower.",
+        "",
+        false,
+        S::Iq,
+        A::BlackHole,
+        l::BLACK_HOLE,
+    ),
+    ability(
+        4,
+        "Inferno",
+        "After five passes in a row your shots burn through the keeper's gloves.",
+        "",
+        false,
+        S::Pass,
+        A::Inferno,
+        l::INFERNO,
+    ),
+    ability(
+        4,
+        "Cat King",
+        "Every fourth save in a match brings back a life.",
+        "",
+        true,
+        S::Reaction,
+        A::CatKing,
+        l::CAT_CROWN,
     ),
 ];
 
@@ -484,11 +891,14 @@ pub(crate) fn all_abilities(keeper: bool) -> Vec<Ability> {
     mine.filter_map(|c| c.ability).collect()
 }
 
+/// The card an ability comes from.
+pub(crate) fn card_of(ability: Ability) -> &'static Upgrade {
+    let card = CARDS.iter().find(|c| c.ability == Some(ability));
+    card.unwrap_or(&CARDS[0])
+}
+
 pub(crate) fn title_of(ability: Ability) -> &'static str {
-    CARDS
-        .iter()
-        .find(|c| c.ability == Some(ability))
-        .map_or("", |c| c.title)
+    card_of(ability).title
 }
 
 pub(crate) fn upgrade_apply(p: &mut Player, upgrade: Upgrade) {
@@ -497,9 +907,9 @@ pub(crate) fn upgrade_apply(p: &mut Player, upgrade: Upgrade) {
     p.cards.push(upgrade);
 }
 
-fn roll_quality(win_pick: bool) -> u8 {
+fn roll_quality(luck: &RandGenerator, win_pick: bool) -> u8 {
     let (one, two) = if win_pick { (25, 75) } else { (60, 90) };
-    match gen_range(0, 100) {
+    match luck.gen_range(0, 100) {
         n if n < one => 1,
         n if n < two => 2,
         _ => 3,
@@ -511,7 +921,7 @@ pub(crate) fn is_favoured(role: PlayerRole, card: &Upgrade) -> bool {
     squad::archetype(role).favours.contains(&card.stat)
 }
 
-fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
+fn roll_cards(luck: &RandGenerator, p: &Player, win_pick: bool) -> Vec<Upgrade> {
     // A finished feat always puts its evolution on the table.
     let mut cards: Vec<Upgrade> = p
         .ready_to_evolve()
@@ -520,7 +930,7 @@ fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
         .into_iter()
         .collect();
     while cards.len() < 3 {
-        let mut quality = roll_quality(win_pick);
+        let mut quality = roll_quality(luck, win_pick);
         loop {
             let pool: Vec<&Upgrade> = CARDS
                 .iter()
@@ -530,13 +940,13 @@ fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
                 .collect();
             let mut own = pool.clone();
             own.retain(|c| is_favoured(p.role, c));
-            let pool = if !own.is_empty() && gen_range(0, 100) < OWN_CARD_PERCENT {
+            let pool = if !own.is_empty() && luck.gen_range(0, 100) < OWN_CARD_PERCENT {
                 own
             } else {
                 pool
             };
             if !pool.is_empty() {
-                cards.push(*pool[gen_range(0, pool.len())]);
+                cards.push(*pool[luck.gen_range(0, pool.len())]);
                 break;
             }
             // Nothing new left at this quality: offer one lower. Quality 1 never runs out.
@@ -548,7 +958,11 @@ fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
 
 pub(crate) fn upgrade_target(game: &mut Game, target: usize) {
     game.pending_target = Some(target);
-    game.cards = roll_cards(&game.players[target], game.win_pick);
+    // The same seed deals the same cards to the same place at the same moment.
+    let luck = game.seed.stream("cards", game.picks * 5 + target);
+    game.picks += 1;
+    game.cards = roll_cards(&luck, &game.players[target], game.win_pick);
+    game.cue(Cue::Deal);
     game.phase = Phase::ChooseUpgrade;
 }
 
@@ -563,6 +977,7 @@ pub(crate) fn next_match(game: &mut Game) {
     game.last_goal = None;
     for p in &mut game.players {
         p.snowball = 0.0;
+        p.blood = 0.0;
         p.record = Default::default();
     }
     teams::line_up(game);

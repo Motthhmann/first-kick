@@ -1,0 +1,3 @@
+body = sphere(1.0, segs=64) | mat("denim", color=(0.24,0.33,0.46), roughness=0.9)
+v1 = sphere(1.008, segs=64) | intersect(box(1,3,3,at=(-0.98,0,-1.5))) | mat("vest", color=(0.42,0.25,0.13), roughness=0.8)
+v2 = sphere(1.008, segs=64) | intersect(box(1,3,3,at=(0.98,0,-1.5))) | mat("vest2", color=(0.42,0.25,0.13), roughness=0.8)

@@ -190,12 +190,12 @@ pub(crate) fn save(source: &str, matches: &[MatchStats]) {
     }
 }
 
-/// Plays one computer-against-computer match with no upgrades and no window. The six
-/// teams take turns, all at their first-match strength.
+/// Plays one computer-against-computer match with no upgrades and no window. The
+/// sixteen teams take turns, all at their first-match strength.
 pub(crate) fn play_match(seed: u64) -> MatchStats {
     macroquad::rand::srand(seed);
     let mut game = Game::new();
-    game.fixtures[0] = seed as usize % RUN_LENGTH;
+    game.fixtures[0] = seed as usize % teams::TEAMS.len();
     teams::line_up(&mut game);
     finish_match(game, seed).stats
 }

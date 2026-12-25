@@ -1,10 +1,13 @@
 //! The screen before every match: your line-up on a tactics board, one player in
-//! detail, and who is waiting on the other side.
+//! detail, and who is waiting on the other side. The run's seed can be changed here.
 use crate::app::App;
+use crate::cosmetics::{SLOTS, change, options, worn};
 use crate::render::{
-    draw_pitch_lines, draw_portrait, draw_team_face, quality_color, role_color, upgrade_color,
+    draw_full_figure, draw_pitch_lines, draw_portrait, draw_role_badge, draw_team_face,
+    quality_color, role_color, upgrade_color,
 };
 use crate::results::{draw_fixtures, draw_stat_list};
+use crate::seed::{LONGEST, Seed};
 use crate::squad::{ARCHETYPES, FORMATIONS, ITEM_SLOTS, ITEMS, PLACES, archetype};
 use crate::ui::draw_text;
 use crate::ui::*;
@@ -25,6 +28,8 @@ pub(crate) struct Board {
     pub(crate) drag: Option<usize>,
     /// Shown under the item slots after pressing one.
     pub(crate) items_open: bool,
+    /// The seed being typed in, while its field is open.
+    pub(crate) typing: Option<String>,
 }
 
 fn spot(formation: usize, place: usize) -> Vec2 {
@@ -50,6 +55,7 @@ pub(crate) fn swap_places(app: &mut App, a: usize, b: usize) {
 
 pub(crate) fn show(app: &mut App) {
     cover(BASE);
+    seed(app);
     draw_text("Team sheet", 32.0, 68.0, TITLE, TEXT);
     let note = if app.game.stage == 1 {
         "Pick your five for the run"
@@ -67,6 +73,7 @@ pub(crate) fn show(app: &mut App) {
         "Main menu",
         Look::Plain,
     ) {
+        app.board.typing = None;
         app.go_to_menu();
     } else if ui.button(
         Rect::new(RIVAL.x, 728.0, RIVAL.w, 48.0),
@@ -76,6 +83,86 @@ pub(crate) fn show(app: &mut App) {
         app.save();
         app.game.kick_off();
         app.ui.reset();
+    }
+}
+
+// The code this run is made from, and before the first match a way to change it.
+fn seed(app: &mut App) {
+    let App {
+        ui, board, game, ..
+    } = app;
+    draw_text("Seed", CARD.x, 66.0, BODY, SOFT);
+    if game.stage > 1 {
+        draw_text(game.seed.text(), CARD.x + 56.0, 67.0, LARGE, TEXT);
+        return;
+    }
+    let field = Rect::new(CARD.x + 52.0, 36.0, 204.0, 44.0);
+    // Read the keys before the field reacts, so Enter is not a press as well.
+    let mut chosen = None;
+    if let Some(text) = &mut board.typing {
+        while let Some(letter) = get_char_pressed() {
+            if letter.is_ascii_alphanumeric() && text.len() < LONGEST {
+                text.push(letter.to_ascii_uppercase());
+            }
+        }
+        if is_key_pressed(KeyCode::Backspace) {
+            text.pop();
+        }
+        let control = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        if control && is_key_pressed(KeyCode::V) {
+            let pasted = macroquad::miniquad::window::clipboard_get().unwrap_or_default();
+            *text = Seed::typed(&pasted).map_or(String::new(), |s| s.text().to_owned());
+        }
+        let done = ui.enter || (ui.pressed && !field.contains(ui.mouse));
+        if done {
+            chosen = Seed::typed(text);
+        }
+        if done || is_key_pressed(KeyCode::Escape) {
+            board.typing = None;
+        }
+        ui.enter = false;
+        ui.step = 0;
+    }
+    let hit = ui.hit(field);
+    round_rect(field, 9.0, if hit.hover { HOVER } else { RAISED });
+    let edge = if board.typing.is_some() { ACCENT } else { LINE };
+    round_line(
+        field,
+        9.0,
+        if board.typing.is_some() { 2.0 } else { 1.0 },
+        edge,
+    );
+    focus_ring(field, 9.0, hit);
+    let (x, y) = (field.x + 14.0, field.y + 30.0);
+    match &board.typing {
+        Some(text) => {
+            draw_text(text, x, y, 22.0, TEXT);
+            let caret = x + text_width(text, 22.0) + 3.0;
+            if (get_time() * 2.0).fract() < 0.6 {
+                draw_rectangle(caret, field.y + 11.0, 2.0, 22.0, ACCENT);
+            }
+            if text.is_empty() {
+                draw_text("Type a seed", x + 10.0, y, 18.0, MUTED);
+            }
+        }
+        None => draw_text(game.seed.text(), x, y, 22.0, TEXT),
+    }
+    if hit.clicked && board.typing.is_none() {
+        board.typing = Some(String::new());
+        // Forget whatever was pressed before the field opened.
+        while get_char_pressed().is_some() {}
+    }
+    let another = Rect::new(field.x + field.w + 8.0, 36.0, 112.0, 44.0);
+    if ui.button(another, "New seed", Look::Plain) {
+        chosen = Some(Seed::random());
+        board.typing = None;
+    }
+    let line = "It decides opponents, names and cards";
+    draw_right(line, RIVAL.x + RIVAL.w, 66.0, 18.0, MUTED);
+    if let Some(seed) = chosen {
+        let picked = board.picked;
+        app.new_run(seed);
+        app.board.picked = picked;
     }
 }
 
@@ -116,6 +203,9 @@ fn board(app: &mut App) {
             draw_circle(at.x, at.y, DISC, fade(BASE, 0.45));
         } else {
             draw_portrait(p, at, DISC);
+            if place < 4 {
+                draw_role_badge(p.role, at + vec2(-DISC * 0.92, DISC * 0.66), 9.0);
+            }
         }
         draw_label(p.name, at.x, at.y + DISC + 26.0, 18.0, TEXT);
     }
@@ -140,7 +230,11 @@ fn formation(app: &mut App) {
     }
     let detail = FORMATIONS[app.game.formations[0]].detail;
     draw_text(detail, BOARD.x, 644.0, BODY, TEXT);
-    let hint = "Drag one player onto another to swap them";
+    let hint = if app.game.stage == 1 {
+        "Drag one player onto another to swap them"
+    } else {
+        "Drag to swap players. Press what they wear to change it"
+    };
     draw_text(hint, BOARD.x, 672.0, SMALL, MUTED);
 }
 
@@ -151,15 +245,24 @@ fn player(app: &mut App) {
     let (x, y, width) = (CARD.x + 20.0, CARD.y, CARD.w - 40.0);
     let p = &app.game.players[place];
     let role = p.role;
-    draw_portrait(p, vec2(x + 34.0, y + 56.0), 30.0);
-    draw_text(p.name, x + 88.0, y + 50.0, 30.0, TEXT);
+    draw_full_figure(p, vec2(x + 34.0, y + 58.0), 25.0);
+    let room = if before_run { 130.0 } else { width - 88.0 };
+    let size = (30.0 * room / text_width(p.name, 30.0)).min(30.0);
+    draw_text(p.name, x + 88.0, y + 50.0, size, TEXT);
+    draw_role_badge(role, vec2(x + 98.0, y + 73.0), 9.0);
     draw_text(
         archetype(role).name,
-        x + 88.0,
-        y + 78.0,
+        x + 116.0,
+        y + 80.0,
         BODY,
         role_color(role),
     );
+    let rename = Rect::new(x + width - 108.0, y + 24.0, 108.0, 36.0);
+    if before_run && app.ui.button(rename, "New name", Look::Plain) {
+        app.loadout.rename(place);
+        app.rebuild_squad();
+        return;
+    }
 
     let row = Rect::new(x, y + 112.0, width, 40.0);
     if place < 4 {
@@ -171,35 +274,58 @@ fn player(app: &mut App) {
         draw_text("Plays in goal", x, y + 138.0, BODY, SOFT);
     }
     if before_run {
-        if place < 4 {
-            for (n, kind) in ARCHETYPES.iter().enumerate() {
-                let half = (width - 8.0) * 0.5;
-                let area = Rect::new(
-                    x + (n % 2) as f32 * (half + 8.0),
-                    y + 164.0 + (n / 2) as f32 * 44.0,
-                    half,
-                    36.0,
-                );
-                let look = if kind.role == role {
-                    Look::Chosen
-                } else {
-                    Look::Plain
-                };
-                if app.ui.button(area, kind.name, look) && kind.role != role {
-                    app.loadout.squad[place].role = kind.role;
-                    app.rebuild_squad();
-                    return;
-                }
+        // The ten archetypes by their signs. The one under the mouse is described.
+        let mut described = archetype(role);
+        for (n, kind) in ARCHETYPES.iter().enumerate().filter(|_| place < 4) {
+            let step = (width + 6.0) / 5.0;
+            let area = Rect::new(
+                x + (n % 5) as f32 * step,
+                y + 164.0 + (n / 5) as f32 * 46.0,
+                step - 6.0,
+                40.0,
+            );
+            let hit = app.ui.press(area, Cue::Toggle);
+            let chosen = kind.role == role;
+            let fill = match (chosen, hit.hover) {
+                (true, _) => TEXT,
+                (_, true) => HOVER,
+                _ => RAISED,
+            };
+            round_rect(area, 9.0, fill);
+            focus_ring(area, 9.0, hit);
+            let middle = vec2(area.x + area.w * 0.5, area.y + area.h * 0.5);
+            draw_role_badge(kind.role, middle, 12.0);
+            if hit.hover || hit.focus {
+                described = kind;
+            }
+            if hit.clicked && !chosen {
+                app.loadout.squad[place].role = kind.role;
+                app.rebuild_squad();
+                return;
             }
         }
-        let detail = archetype(role).detail;
-        paragraph(detail, x, y + 274.0, width, 18.0, SOFT);
+        draw_text(
+            described.name,
+            x,
+            y + 278.0,
+            19.0,
+            role_color(described.role),
+        );
+        draw_text(described.detail, x, y + 301.0, SMALL, SOFT);
+        draw_text(described.trait_text, x, y + 323.0, SMALL, SOFT);
     } else {
-        run_so_far(&app.game.players[place], x, y + 184.0, width);
+        run_so_far(&app.game.players[place], x, y + 180.0);
+        outfit(
+            &mut app.ui,
+            &mut app.game.players[place],
+            x,
+            y + 196.0,
+            width,
+        );
     }
 
     let p = &app.game.players[place];
-    draw_stat_list(p, x, y + 326.0, width, 22.0);
+    draw_stat_list(p, x, y + 354.0, width, 20.0);
     // Which cards they get most, as the colours the cards carry.
     let favours = archetype(role).favours;
     let mut at = x;
@@ -217,7 +343,35 @@ fn player(app: &mut App) {
     items(app, place, x, y + 568.0);
 }
 
-fn run_so_far(p: &Player, x: f32, y: f32, width: f32) {
+// One button for each place on the body. Pressing it goes through what they own.
+fn outfit(ui: &mut Ui, p: &mut Player, x: f32, y: f32, width: f32) {
+    let half = (width - 8.0) * 0.5;
+    for (n, (slot, name)) in SLOTS.into_iter().enumerate() {
+        let area = Rect::new(
+            x + (n % 2) as f32 * (half + 8.0),
+            y + (n / 2) as f32 * 44.0,
+            half,
+            38.0,
+        );
+        let owned = options(p, slot).len();
+        let text = worn(p, slot).map_or(if owned > 0 { "Nothing" } else { name }, |c| c.look.name);
+        let ink = if owned > 0 { TEXT } else { MUTED };
+        if owned > 0 {
+            let hit = ui.press(area, Cue::Toggle);
+            round_rect(area, 9.0, if hit.hover { HOVER } else { RAISED });
+            focus_ring(area, 9.0, hit);
+            if hit.clicked {
+                change(p, slot);
+            }
+        } else {
+            round_line(area, 9.0, 1.0, LINE);
+        }
+        let size = (18.0 * (half - 20.0) / text_width(text, 18.0)).min(18.0);
+        draw_centered(text, area.x + half * 0.5, area.y + 25.0, size, ink);
+    }
+}
+
+fn run_so_far(p: &Player, x: f32, y: f32) {
     let r = &p.run;
     let line = format!(
         "Goals {}, assists {}, average rating {:.1}",
@@ -225,18 +379,7 @@ fn run_so_far(p: &Player, x: f32, y: f32, width: f32) {
         r.assists,
         r.average()
     );
-    draw_text(&line, x, y, 18.0, TEXT);
-    let names: Vec<&str> = p.cards.iter().map(|c| c.title).collect();
-    let text = if names.is_empty() {
-        "No upgrades yet".to_owned()
-    } else {
-        names.join(", ")
-    };
-    let lines = wrapped(&text, width, 18.0);
-    let hidden = lines.len().saturating_sub(4);
-    for (n, line) in lines.iter().skip(hidden).enumerate() {
-        draw_text(line, x, y + 28.0 + n as f32 * 23.0, 18.0, SOFT);
-    }
+    draw_text(&line, x, y, SMALL, SOFT);
 }
 
 fn items(app: &mut App, place: usize, x: f32, y: f32) {
@@ -279,26 +422,28 @@ fn rival(game: &Game) {
     let line = format!("Match {} of {RUN_LENGTH}", game.stage);
     draw_text(&line, x, y + 34.0, 18.0, SOFT);
     for side in [-1.0, 1.0] {
-        draw_team_face(kit, vec2(middle + side * 92.0, y + 142.0), 26.0);
+        draw_team_face(kit, vec2(middle + side * 84.0, y + 106.0), 22.0);
     }
-    draw_team_face(kit, vec2(middle, y + 142.0), 46.0);
-    draw_text(team.name, x, y + 246.0, 30.0, TEXT);
-    let mut y = paragraph(team.detail, x, y + 274.0, RIVAL.w - 40.0, 18.0, SOFT) + 10.0;
+    draw_portrait(&game.players[5], vec2(middle, y + 104.0), 38.0);
+    draw_text(team.name, x, y + 196.0, 28.0, TEXT);
+    let mut y = paragraph(team.detail, x, y + 221.0, RIVAL.w - 40.0, 18.0, SOFT) + 6.0;
     for habit in team.habits {
         draw_circle(x + 5.0, y - 6.0, 4.0, team.color);
         draw_text(habit, x + 20.0, y, 19.0, TEXT);
-        y += 26.0;
+        y += 24.0;
     }
-    y += 16.0;
-    draw_text("Abilities", x, y, SMALL, MUTED);
-    y += 26.0;
-    for p in &game.players[5..] {
-        for ability in &p.abilities {
-            draw_text(p.name, x, y, 18.0, SOFT);
-            let color = quality_color(3);
-            draw_right(title_of(*ability), RIVAL.x + RIVAL.w - 20.0, y, 18.0, color);
-            y += 23.0;
-        }
+    // Who they are, by the same signs they carry on the pitch.
+    let right = RIVAL.x + RIVAL.w - 20.0;
+    for (n, p) in game.players[5..].iter().enumerate() {
+        let y = RIVAL.y + 352.0 + n as f32 * 39.0;
+        rule(x, y - 18.0, RIVAL.w - 40.0);
+        draw_role_badge(p.role, vec2(x + 10.0, y - 6.0), 9.0);
+        draw_text(p.name, x + 28.0, y, 18.0, TEXT);
+        draw_right(archetype(p.role).name, right, y, SMALL, role_color(p.role));
+        let abilities: Vec<&str> = p.abilities.iter().map(|a| title_of(*a)).collect();
+        let line = abilities.join(", ");
+        let size = (SMALL * (RIVAL.w - 68.0) / text_width(&line, SMALL).max(1.0)).min(SMALL);
+        draw_text(&line, x + 28.0, y + 18.0, size, quality_color(3));
     }
-    draw_fixtures(game, x + 16.0, RIVAL.y + RIVAL.h - 52.0, 52.0, 12.0);
+    draw_fixtures(game, x + 12.0, RIVAL.y + RIVAL.h - 48.0, 38.5, 10.0);
 }

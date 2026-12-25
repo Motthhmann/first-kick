@@ -1,0 +1,7 @@
+hair = sphere(1.05, segs=48) | cut(box(4,4,4,at=(0,0,-1.40))) | mat("hair", color=(0.08,0.07,0.10), roughness=0.15)
+peak = extrude2d([(-0.62,0.40),(0.62,0.40),(0,-0.18)], -0.06, 0.06) | rot(90,0,0) | move(0,-0.96,0.52) | mat("peak", color=(0.08,0.07,0.10), roughness=0.15)
+_f = cone(0.075,0.0,0.24,segs=20) | rot(180,0,0)
+f1 = _f | move(-0.14,-1.10,-0.13) | mat("fang", color=(0.98,0.98,0.96), roughness=0.2)
+f2 = _f | move(0.14,-1.10,-0.13) | mat("fang2", color=(0.98,0.98,0.96), roughness=0.2)
+lip = sweep(ellipse2d(0.035,0.03), bezier([(-0.34,-1.02,0.02),(0,-1.10,-0.05),(0.34,-1.02,0.02)], segs=12), cap="round") | mat("lip", color=(0.45,0.05,0.09), roughness=0.4)
+gem = sphere(0.12) | move(0,-1.08,-0.34) | mat("gem", color=(0.93,0.72,0.26), metallic=0.4, roughness=0.2)

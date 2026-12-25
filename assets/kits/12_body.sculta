@@ -1,0 +1,3 @@
+body = sphere(1.0, segs=64) | mat("sea", color=(0.10,0.30,0.36), roughness=0.85)
+belt = sphere(1.010, segs=64) | intersect(box(3,3,0.14,at=(0,0,-0.80))) | mat("belt", color=(0.16,0.10,0.06), roughness=0.6)
+buckle = rect2d(0.34,0.24,r=0.04) | extrude2d(-0.05,0.05) | rot(90,0,0) | move(0,-0.68,-0.80) | mat("buckle", color=(0.92,0.73,0.28), metallic=0.4, roughness=0.3)

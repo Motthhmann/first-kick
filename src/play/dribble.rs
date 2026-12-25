@@ -1,7 +1,7 @@
 //! Skill moves on the ball. The defenders ahead decide the move: none gives a
 //! burst, one a roulette around them, two or more a zigzag between them. The
 //! path is steered around where each defender is now, not where they were.
-use crate::abilities::on_burst;
+use crate::abilities::{add_feat, on_burst};
 use crate::ai::{clamp_pitch, nrm, player_speed, steer};
 use crate::duel::max_pressure;
 use crate::*;
@@ -69,7 +69,8 @@ pub(crate) fn start(game: &mut Game, i: usize, direction: Vec2) -> bool {
     let relief = max_pressure(&game.players[i]) * 0.35;
     let gates = gates(game, i, direction);
     let p = &mut game.players[i];
-    let cost = COST * if p.has(Ability::Phantom) { 2.0 } else { 1.0 };
+    let phantom = if p.has(Ability::Phantom) { 2.0 } else { 1.0 };
+    let cost = COST * phantom * (1.0 - p.trickery);
     if p.dribble_cooldown > 0.0 || p.stamina_now < cost {
         return false;
     }
@@ -86,6 +87,7 @@ pub(crate) fn start(game: &mut Game, i: usize, direction: Vec2) -> bool {
     game.pressure = (game.pressure - relief).max(0.0);
     game.spark_burst(game.players[i].pos, Color::from_rgba(175, 242, 255, 230), 7);
     on_burst(game, i, direction);
+    game.cue(Cue::Whoosh);
     true
 }
 
@@ -99,6 +101,7 @@ pub(crate) fn advance(game: &mut Game, i: usize, dt: f32) {
             // Past them: they are wrong-footed for a moment.
             game.players[i].gates.remove(0);
             game.players[i].record.dribbles += 1;
+            add_feat(game, i, Ability::Wings);
             let d = &mut game.players[defender];
             d.run_target = d.pos;
             d.run_timer = 0.38;
@@ -183,6 +186,7 @@ pub(crate) fn knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
         ..Default::default()
     };
     game.pressure = 0.0;
+    game.cue(Cue::Pass);
     game.stats.teams[game.players[i].side.idx()].knock_ons += 1;
     true
 }

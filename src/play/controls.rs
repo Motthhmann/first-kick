@@ -167,18 +167,36 @@ fn teammate_at(game: &Game, cursor: Vec2) -> Option<usize> {
         .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
 }
 
-fn switch_player(game: &mut Game, cursor: Vec2) {
+/// Who E would change to: the player nearest to the ball, or to the cursor. It is
+/// always somebody else, so pressing it does something even for the closest one.
+pub(crate) fn next_player(game: &Game, cursor: Vec2) -> Option<usize> {
+    let ball = &game.ball;
+    if ball.carrier == Some(game.selected) {
+        return None;
+    }
+    let ours = |i: usize| i < 4 && i != game.selected;
     let target = match game.quick_switch_mode {
-        QuickSwitchMode::Ball => game.ball.pos,
         QuickSwitchMode::Cursor => cursor,
+        QuickSwitchMode::Ball => {
+            // A teammate with the ball, or about to get it, is as close as it gets.
+            if let Some(holder) = ball.carrier.or(ball.aim_target).filter(|i| ours(*i)) {
+                return Some(holder);
+            }
+            ball.pos
+        }
     };
-    if let Some(i) = (0..4).min_by(|a, b| {
-        game.players[*a]
-            .pos
-            .distance(target)
-            .total_cmp(&game.players[*b].pos.distance(target))
-    }) {
+    let distance = |i: usize| game.players[i].pos.distance(target);
+    (0..4)
+        .filter(|i| ours(*i) && game.players[*i].stun_timer <= 0.0)
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+}
+
+fn switch_player(game: &mut Game, cursor: Vec2) {
+    if let Some(i) = next_player(game, cursor) {
         game.selected = i;
+        game.call = None;
+        game.tackle_charge = None;
+        game.cue(Cue::Switch);
     }
 }
 
@@ -242,7 +260,13 @@ pub(crate) fn handle_inputs(game: &mut Game, dt: f32) {
         start_aiming(game, cursor);
     }
     if game.aim && is_mouse_button_down(MouseButton::Left) {
-        game.charge = (game.charge + dt / CHARGE_TIME).min(1.0);
+        // A robot leg takes longer to wind up.
+        let heavy = if game.players[game.selected].has(Ability::RoboLeg) {
+            1.35
+        } else {
+            1.0
+        };
+        game.charge = (game.charge + dt / (CHARGE_TIME * heavy)).min(1.0);
         game.receiver = planned_kick(game, cursor).and_then(|k| k.receiver);
         // Swinging a long way round is choosing a new target, not curling.
         let from = game.players[game.selected].pos;
@@ -277,7 +301,7 @@ pub(crate) fn handle_inputs(game: &mut Game, dt: f32) {
             game.tackle_charge = Some((charge + dt / TACKLE_CHARGE_TIME).min(1.0));
         } else {
             game.tackle_charge = None;
-            slide_tackle(game, charge);
+            slide_tackle(game, charge, cursor);
         }
     }
 }
@@ -316,6 +340,7 @@ fn skill_move(game: &mut Game, i: usize, direction: Vec2) {
             game.phrase("CATCH ME!", Some(i), pos, WHITE);
         } else {
             game.toast("Not ready to knock it on yet");
+            game.cue(Cue::Deny);
         }
         return;
     }
@@ -325,6 +350,7 @@ fn skill_move(game: &mut Game, i: usize, direction: Vec2) {
         } else {
             "Too tired for a skill move, slow down to recover"
         });
+        game.cue(Cue::Deny);
         return;
     }
     let player = &mut game.players[i];

@@ -1,0 +1,2 @@
+fur = [icosphere(0.34, subdiv=3) | move(1.10*cos(a*pi/180), 0.1, 1.02*sin(a*pi/180)-0.10) for a in range(160,381,20)] | mat("fur", color=(0.96,0.94,0.96), roughness=0.98)
+fur2 = [icosphere(0.27, subdiv=3) | move(1.30*cos(a*pi/180), 0.2, 1.22*sin(a*pi/180)-0.10) for a in range(170,371,20)] | mat("fur2", color=(0.80,0.76,0.82), roughness=0.98)

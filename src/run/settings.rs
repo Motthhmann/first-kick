@@ -14,13 +14,26 @@ pub(crate) struct Settings {
     pub(crate) shouts: bool,
     /// The line at the bottom that says what the mouse does.
     pub(crate) hints: bool,
+    /// E picks whoever is nearest to the cursor instead of the ball.
     pub(crate) switch_to_cursor: bool,
+    /// Slides go where the mouse points instead of at the ball.
+    pub(crate) slide_to_cursor: bool,
+    /// Positions in `VOLUMES`.
+    pub(crate) effects: usize,
+    pub(crate) crowd: usize,
 }
 
 pub(crate) const SPEEDS: [(&str, f32); 3] = [("Slow", 0.54), ("Normal", 0.66), ("Fast", 0.80)];
 pub(crate) const LENGTHS: [(&str, f32); 3] = [("2 min", 120.0), ("3 min", 180.0), ("5 min", 300.0)];
 /// Reaching this many goals ends a match early.
 pub(crate) const GOALS: [(&str, u8); 3] = [("3 goals", 3), ("5 goals", 5), ("Clock only", u8::MAX)];
+
+pub(crate) const VOLUMES: [(&str, f32); 4] = [
+    ("Off", 0.0),
+    ("Quiet", 0.35),
+    ("Normal", 0.7),
+    ("Loud", 1.0),
+];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -32,25 +45,31 @@ impl Default for Settings {
             shouts: true,
             hints: true,
             switch_to_cursor: false,
+            slide_to_cursor: false,
+            effects: 2,
+            crowd: 2,
         }
     }
 }
 
 impl Settings {
-    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 3] {
+    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 5] {
         [
             ("speed", &mut self.speed, SPEEDS.len()),
             ("length", &mut self.length, LENGTHS.len()),
             ("goals", &mut self.goals, GOALS.len()),
+            ("effects", &mut self.effects, VOLUMES.len()),
+            ("crowd", &mut self.crowd, VOLUMES.len()),
         ]
     }
 
-    fn flags(&mut self) -> [(&'static str, &mut bool); 4] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 5] {
         [
             ("fullscreen", &mut self.fullscreen),
             ("shouts", &mut self.shouts),
             ("hints", &mut self.hints),
             ("switch_to_cursor", &mut self.switch_to_cursor),
+            ("slide_to_cursor", &mut self.slide_to_cursor),
         ]
     }
 
@@ -97,7 +116,7 @@ pub(crate) fn file() -> Option<PathBuf> {
 
 pub(crate) fn load() -> (Settings, Loadout) {
     let text = file().and_then(|path| std::fs::read_to_string(path).ok());
-    from_text(&text.unwrap_or_default(), Loadout::with_new_names())
+    from_text(&text.unwrap_or_default(), Loadout::default())
 }
 
 /// A failed write is reported but never stops the game.
@@ -126,8 +145,11 @@ mod tests {
             shouts: false,
             hints: false,
             switch_to_cursor: true,
+            slide_to_cursor: true,
+            effects: 0,
+            crowd: 3,
         };
-        let loadout = Loadout::with_new_names();
+        let loadout = Loadout::default();
         let text = to_text(&settings, &loadout);
         assert_eq!(from_text(&text, Loadout::default()), (settings, loadout));
         let broken = "speed=77\nlength=-1\nshouts=perhaps\n===\n\u{0}\nfullscreen";

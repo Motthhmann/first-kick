@@ -1,0 +1,2 @@
+body = sphere(1.0, segs=64) | mat("tail", color=(0.12,0.12,0.15), roughness=0.7)
+shirt = sphere(1.008, segs=64) | intersect(extrude2d([(-0.30,0.02),(0.30,0.02),(0,-0.34)], -2, 2) | rot(90,0,0)) | cut(box(4,2,4,at=(0,1.0,0))) | mat("shirt", color=(0.95,0.95,0.93), roughness=0.8)

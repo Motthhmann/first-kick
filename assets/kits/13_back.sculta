@@ -1,0 +1,3 @@
+_p = [(-1.08,0.42,0.42),(-1.24,0.06,0.38),(-1.02,0.76,0.36),(-0.98,-0.22,0.30)]
+a = [icosphere(r, subdiv=3) | move(x,0.1,z) for (x,z,r) in _p] | mat("wig", color=(0.92,0.24,0.14), roughness=0.95)
+b = [icosphere(r, subdiv=3) | move(0-x,0.1,z) for (x,z,r) in _p] | mat("wig2", color=(0.92,0.24,0.14), roughness=0.95)

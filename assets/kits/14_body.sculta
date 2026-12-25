@@ -1,0 +1,4 @@
+body = sphere(1.0, segs=64) | mat("steel", color=(0.42,0.48,0.54), roughness=0.3)
+seam = sphere(1.010, segs=64) | intersect(box(3,3,0.045,at=(0,0,-0.16))) | mat("seam", color=(0.14,0.17,0.20), roughness=0.5)
+jaw = sphere(1.010, segs=64) | intersect(box(3,3,0.045,at=(0,0,-0.74))) | mat("seam2", color=(0.14,0.17,0.20), roughness=0.5)
+bolts = [sphere(0.07) | move(x,-0.74,z) for (x,z) in [(-0.70,-0.28),(0.70,-0.28),(-0.56,-0.60),(0.56,-0.60)]] | mat("bolt", color=(0.82,0.86,0.90), roughness=0.2)

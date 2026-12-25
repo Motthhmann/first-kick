@@ -1,0 +1,6 @@
+plate = sphere(1.05, segs=48) | cut(box(4,4,4,at=(0,0,-1.38))) | mat("plate", color=(0.30,0.36,0.42), roughness=0.35)
+tip = sphere(0.16, segs=32) | move(0,-0.1,1.55) | mat("tip", color=(0.98,0.30,0.24), roughness=0.1)
+_o = torus(0.235,0.055, segs=36) | rot(90,0,0)
+o1 = _o | move(-0.255,-1.06,0.18) | mat("glow", color=(0.20,0.85,0.80), roughness=0.2)
+o2 = _o | move(0.255,-1.06,0.18) | mat("glow2", color=(0.20,0.85,0.80), roughness=0.2)
+strip = rect2d(0.9,0.09,r=0.04) | extrude2d(-0.04,0.04) | rot(90,0,0) | move(0,-0.92,0.72) | mat("strip", color=(0.20,0.85,0.80), roughness=0.2)

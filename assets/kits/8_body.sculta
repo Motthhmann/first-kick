@@ -1,0 +1,4 @@
+body = sphere(1.0, segs=64) | mat("knit", color=(0.13,0.14,0.17), roughness=0.95)
+s1 = sphere(1.008, segs=64) | intersect(box(3,3,0.11,at=(0,0,-0.14))) | mat("w1", color=(0.90,0.90,0.88), roughness=0.95)
+s2 = sphere(1.008, segs=64) | intersect(box(3,3,0.10,at=(0,0,-0.78))) | mat("w2", color=(0.90,0.90,0.88), roughness=0.95)
+s3 = sphere(1.008, segs=64) | intersect(box(3,3,0.07,at=(0,0,-0.93))) | mat("w3", color=(0.90,0.90,0.88), roughness=0.95)

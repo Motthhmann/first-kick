@@ -6,14 +6,16 @@ mod screens;
 mod version;
 
 use play::{
-    abilities, ai, controls, diagnostics, dribble, duel, gameplay, keeper, passing, render,
+    abilities, ai, controls, cosmetics, diagnostics, dribble, duel, gameplay, keeper, passing, pen,
+    render, sound,
 };
-use run::{record, settings, squad, teams, upgrades};
-use screens::{app, menu, results, team_sheet, ui};
+use run::{names, record, seed, settings, squad, teams, upgrades};
+use screens::{app, celebration, menu, results, team_sheet, ui};
 
 use abilities::Ability;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
+use sound::Cue;
 
 // The match always runs on this fixed-size pitch; the window only scales the picture.
 const W: f32 = 1280.0;
@@ -21,7 +23,7 @@ const H: f32 = 800.0;
 const PLAYER_R: f32 = 18.0;
 const BALL_R: f32 = 10.5;
 // Matches in a run. Losing any of them ends it.
-const RUN_LENGTH: usize = 6;
+const RUN_LENGTH: usize = 8;
 
 // Scale and top-left offset that fit the whole pitch, centred, inside the window.
 fn fit_pitch(window_w: f32, window_h: f32) -> (f32, Vec2) {
@@ -35,14 +37,21 @@ fn cursor_on_pitch() -> Vec2 {
     (Vec2::from(mouse_position()) - offset) / scale
 }
 
-fn window_conf() -> Conf {
-    Conf {
-        window_title: format!("First Kick {}", version::GAME_VERSION),
-        window_width: W as i32,
-        window_height: H as i32,
-        window_resizable: true,
-        high_dpi: true,
-        sample_count: 4,
+fn window_conf() -> macroquad::conf::Conf {
+    macroquad::conf::Conf {
+        miniquad_conf: Conf {
+            window_title: format!("First Kick {}", version::GAME_VERSION),
+            window_width: W as i32,
+            window_height: H as i32,
+            window_resizable: true,
+            high_dpi: true,
+            sample_count: 4,
+            ..Default::default()
+        },
+        // Every batch of drawing keeps this much room for good. Clothes and confetti
+        // make hundreds of small batches, which took gigabytes at the usual 10000.
+        draw_call_vertex_capacity: 1000,
+        draw_call_index_capacity: 3000,
         ..Default::default()
     }
 }
@@ -87,9 +96,15 @@ enum Phase {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PlayerRole {
     Striker,
+    Poacher,
+    Sniper,
     Playmaker,
     Winger,
+    Trickster,
+    Engine,
+    Enforcer,
     Anchor,
+    Sweeper,
     Keeper,
 }
 
@@ -186,6 +201,7 @@ impl Stats {
     }
 }
 
+#[derive(Clone)]
 struct Player {
     name: &'static str,
     number: usize,
@@ -206,6 +222,8 @@ struct Player {
     tackle_reach: f32,
     retention: f32,
     recovery: f32,
+    // Share of the usual stamina that skill moves do not cost.
+    trickery: f32,
     slide_dir: Vec2,
     slide_timer: f32,
     slide_cooldown: f32,
@@ -231,11 +249,13 @@ struct Player {
     dive_dir: Vec2,
     dive_timer: f32,
     dive_cooldown: f32,
-    // Which look they wear: 0 is your own plain kit, then the six teams.
+    // Which look they wear: 0 is your own plain kit, then the teams.
     kit: usize,
     // Upgrades picked in this run, in order.
     cards: Vec<upgrades::Upgrade>,
     items: squad::Slots,
+    // Which of their cards shows in each place on the body, if they chose.
+    outfit: cosmetics::Outfit,
     // What they did in this match, and in the whole run.
     record: record::Record,
     run: record::Record,
@@ -251,6 +271,14 @@ struct Player {
     feats: Vec<(Ability, u32)>,
     // Duels won in a row with Snowball.
     snowball: f32,
+    // Balls won by a Count, which are never lost again.
+    blood: f32,
+    // Goals a keeper with Nine Lives can still claw off the line, and saves
+    // toward the next one.
+    lives: u32,
+    saves_banked: u32,
+    // Faster or slower because of who is around them, as a share of their speed.
+    aura: f32,
     // Time left of a free, faster sprint.
     free_sprint: f32,
     nutmeg_open: bool,
@@ -285,6 +313,7 @@ impl Player {
             tackle_reach: 0.,
             retention: 0.,
             recovery: 0.,
+            trickery: 0.,
             slide_dir: Vec2::ZERO,
             slide_timer: 0.,
             slide_cooldown: 0.,
@@ -311,6 +340,7 @@ impl Player {
             kit: 0,
             cards: Vec::new(),
             items: [None; squad::ITEM_SLOTS],
+            outfit: Default::default(),
             record: Default::default(),
             run: Default::default(),
             stun_timer: 0.,
@@ -320,6 +350,10 @@ impl Player {
             abilities: Vec::new(),
             feats: Vec::new(),
             snowball: 0.,
+            blood: 0.,
+            lives: 0,
+            saves_banked: 0,
+            aura: 0.,
             free_sprint: 0.,
             nutmeg_open: false,
             knock: Vec2::ZERO,
@@ -330,6 +364,13 @@ impl Player {
     // 1.0 at an average stamina of 5; lower is better.
     fn fatigue(&self) -> f32 {
         1.4 - self.stats.stamina * 0.08
+    }
+
+    // What a second of sprinting costs, 1.0 being usual.
+    fn sprint_cost(&self, with_ball: bool) -> f32 {
+        let slipstream = self.has(Ability::Slipstream) && !with_ball;
+        let wings = self.has(Ability::Wings);
+        self.fatigue() * if slipstream { 0.5 } else { 1.0 } * if wings { 1.3 } else { 1.0 }
     }
 
     // The most this player can curl a kick, in radians. Zero without a curl upgrade.
@@ -389,6 +430,10 @@ struct Ball {
     fools_keeper: bool,
     slow_motion: bool,
     banks: bool,
+    // A shot at full charge, one that goes through people, and one that burns gloves.
+    full_power: bool,
+    piercing: bool,
+    burning: bool,
 }
 
 impl Ball {
@@ -431,6 +476,9 @@ impl Default for Ball {
             fools_keeper: false,
             slow_motion: false,
             banks: false,
+            full_power: false,
+            piercing: false,
+            burning: false,
         }
     }
 }
@@ -615,8 +663,11 @@ struct Game {
     match_speed: f32,
     decoys: Vec<abilities::Decoy>,
     fake_ball: Option<FakeBall>,
-    // Which of the six teams waits in each match.
+    seed: seed::Seed,
+    // Which of the teams waits in each match.
     fixtures: [usize; RUN_LENGTH],
+    // Upgrades picked so far. Together with the seed it decides the next cards.
+    picks: usize,
     // Final scores of the matches so far.
     results: Vec<[u8; 2]>,
     settings: settings::Settings,
@@ -626,6 +677,12 @@ struct Game {
     last_goal: Option<(usize, Option<usize>)>,
     // The button is still down from a click on a menu, so the match ignores it.
     mouse_busy: bool,
+    // Seconds since the ball went from one team to the other.
+    since_turnover: f32,
+    // Passes each team has completed in a row.
+    combo: [u32; 2],
+    // Sounds to play this frame.
+    cues: Vec<Cue>,
 }
 
 struct LastPass {
@@ -639,18 +696,17 @@ impl Game {
     /// A plain match 1 with the usual five, for tests and measurements.
     fn new() -> Self {
         let settings = settings::Settings::default();
-        let fixtures = std::array::from_fn(|i| i);
-        let mut game = Self::start(&squad::Loadout::default(), &settings, fixtures);
+        let seed = seed::Seed::random();
+        let mut game = Self::start(&squad::Loadout::default(), &settings, seed);
+        game.fixtures = std::array::from_fn(|i| i);
+        teams::line_up(&mut game);
+        place_players(&mut game.players);
         game.phase = Phase::Playing;
         game
     }
 
     /// A new run, waiting on the team sheet before the first match.
-    fn start(
-        loadout: &squad::Loadout,
-        settings: &settings::Settings,
-        fixtures: [usize; RUN_LENGTH],
-    ) -> Self {
+    fn start(loadout: &squad::Loadout, settings: &settings::Settings, seed: seed::Seed) -> Self {
         let mut game = Self {
             players: loadout.players(),
             ball: Ball::default(),
@@ -693,7 +749,7 @@ impl Game {
             hold_time: 0.,
             corner_time: 0.,
             weights: [ai::Weights::default(); 2],
-            skill: [ai::Skill::teammates(), ai::Skill::opponents(1)],
+            skill: [ai::Skill::teammates(), ai::Skill::opponents(0.)],
             autoplay: false,
             stats: Default::default(),
             show_stats: false,
@@ -704,12 +760,17 @@ impl Game {
             match_speed: 1.,
             decoys: Vec::new(),
             fake_ball: None,
-            fixtures,
+            fixtures: teams::draw_fixtures(&seed),
+            seed,
+            picks: 0,
             results: Vec::new(),
             settings: *settings,
             last_pass: None,
             last_goal: None,
             mouse_busy: false,
+            since_turnover: 9.,
+            combo: [0; 2],
+            cues: Vec::new(),
         };
         teams::line_up(&mut game);
         place_players(&mut game.players);
@@ -727,6 +788,11 @@ impl Game {
         self.phase = Phase::Playing;
         self.mouse_busy = true;
         self.reset_kickoff(Side::Home);
+        for keeper in [4, 9] {
+            let p = &mut self.players[keeper];
+            p.lives = p.has(Ability::NineLives) as u32;
+            p.saves_banked = 0;
+        }
         self.toast(&format!("Kick off against {}", self.opponent().name));
     }
 
@@ -751,6 +817,9 @@ impl Game {
         self.decoys.clear();
         self.fake_ball = None;
         self.last_pass = None;
+        self.combo = [0; 2];
+        self.since_turnover = 9.0;
+        self.cue(Cue::Whistle);
         self.aim = false;
         self.kick_side = side;
         self.receiver = None;
@@ -766,6 +835,13 @@ impl Game {
         self.corner_time = 0.0;
     }
 
+    /// Queues a sound. Matches without a window never play it, so it stays short.
+    fn cue(&mut self, cue: Cue) {
+        if self.cues.len() < 12 {
+            self.cues.push(cue);
+        }
+    }
+
     // How full the carrier's pressure bar is, from 0 to 1.
     fn strain(&self) -> f32 {
         self.ball.carrier.map_or(0.0, |c| {
@@ -778,7 +854,9 @@ impl Game {
         let quick = self.hold_time < 0.6;
         let knuckles = self.players[i].has(Ability::Knuckleball) && kick.full_power;
         let chaos = knuckles && self.players[i].has(Ability::ChaosBall);
+        let heat = self.heat(i);
         let p = &mut self.players[i];
+        let goal = W * 0.5 + p.side.sign() * (W * 0.5 - 32.0);
         let limit = p.max_curl(kick.shot);
         let bow = if knuckles {
             0.0
@@ -796,6 +874,15 @@ impl Game {
             }
             if p.has(Ability::TotalFootball) {
                 speed *= 1.2;
+            }
+            if p.has(Ability::LongShot) && (goal - p.pos.x).abs() > 300.0 {
+                speed *= 1.2;
+            }
+            if p.has(Ability::RoboLeg) && kick.full_power {
+                speed *= 1.3;
+            }
+            if p.has(Ability::HotPotato) {
+                speed *= 1.0 + 0.07 * heat as f32;
             }
         } else if p.has(Ability::GiveAndGo) {
             p.free_sprint = 1.0;
@@ -844,8 +931,17 @@ impl Game {
             fools_keeper: chaos && gen_range(0, 2) == 0,
             slow_motion: kick.shot && self.match_speed < 1.0,
             banks: p.has(Ability::BankShot),
+            full_power: kick.full_power,
+            piercing: kick.full_power && kick.shot && p.has(Ability::Railgun),
+            burning: kick.shot && heat >= 5 && p.has(Ability::Inferno),
             ..Default::default()
         };
+        self.cue(match (kick.shot, kick.full_power) {
+            (true, true) => Cue::Power,
+            (true, false) => Cue::Shot,
+            _ => Cue::Pass,
+        });
+        let p = &self.players[i];
         let boosts = p.has(Ability::Puppeteer);
         if kick.shot {
             self.count_key_pass(i);
@@ -868,6 +964,11 @@ impl Game {
         }
     }
 
+    /// How hot this player's next shot is with Hot Potato, from 0 to 5.
+    fn heat(&self, i: usize) -> u32 {
+        self.combo[self.players[i].side.idx()].min(5)
+    }
+
     // The pass before this shot set it up.
     fn count_key_pass(&mut self, shooter: usize) {
         let last = self.last_pass.as_mut();
@@ -881,6 +982,9 @@ impl Game {
     fn settle_pass(&mut self, player: usize, from_teammate: bool) {
         let side = self.players[player].side;
         let team = &mut self.stats.teams[self.ball.last_side.idx()];
+        if side == self.ball.last_side && from_teammate {
+            self.combo[side.idx()] += 1;
+        }
         if side != self.ball.last_side {
             team.intercepted += 1;
             self.players[player].record.interceptions += 1;
@@ -901,6 +1005,7 @@ impl Game {
                 if self.ball.curled {
                     abilities::add_feat(self, k, Ability::Maestro);
                 }
+                abilities::add_feat(self, k, Ability::HotPotato);
                 if !keeper::in_own_box(side, self.ball.kick_pos) {
                     abilities::add_feat(self, k, Ability::RushKeeper);
                 }
@@ -979,6 +1084,10 @@ impl Game {
         if self.ball.carrier.is_none() && self.ball.aim_target.is_some() {
             self.settle_pass(player, from_teammate);
         }
+        let magnet = self.ball.carrier.is_none() && self.ball.age > 0.3 && !from_teammate;
+        if magnet {
+            abilities::add_feat(self, player, Ability::Magnet);
+        }
         self.pressure = 0.0;
         self.hold_time = 0.0;
         self.corner_time = 0.0;
@@ -1004,6 +1113,8 @@ impl Game {
         self.grace_carrier = Some(player);
         if old_side != side {
             self.last_pass = None;
+            self.combo[old_side.idx()] = 0;
+            self.since_turnover = 0.0;
             self.stats.teams[old_side.idx()].turnovers += 1;
             self.possession_note = if side == Side::Home {
                 "Ball won"
@@ -1087,6 +1198,7 @@ fn place_players(players: &mut [Player]) {
         p.mark = None;
         p.free_sprint = 0.0;
         p.nutmeg_open = false;
+        p.aura = 0.0;
         p.knock = Vec2::ZERO;
     }
 }

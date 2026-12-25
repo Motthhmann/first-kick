@@ -180,9 +180,14 @@ pub(crate) fn home_in(game: &mut Game, dt: f32) {
         let y = ball.pos.y + ball.vel.y / ball.vel.x * ahead;
         let inside = H * 0.15 - BALL_R * 2.0;
         let y = y.clamp(H * 0.5 - inside, H * 0.5 + inside);
-        (vec2(ahead, y - ball.pos.y), 0.07 * skill.shot)
+        let close = (ball.kick_pos.x - ball.pos.x - ahead).abs() < 240.0;
+        let fox = close && game.players[kicker].has(Ability::FoxInTheBox);
+        let rate = 0.07 * skill.shot * if fox { 2.2 } else { 1.0 };
+        (vec2(ahead, y - ball.pos.y), rate)
     } else if let Some(receiver) = ball.aim_target {
         let r = &game.players[receiver];
+        let target_man = if r.has(Ability::TargetMan) { 2.0 } else { 1.0 };
+        let pull = pull * target_man;
         let gap = r.pos.distance(ball.pos);
         // Into space the pull starts late, or it would drag the ball back to where
         // the runner set off from.
@@ -226,6 +231,7 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
     let here = threat(side, origin);
     let sloppy = 0.08 * (1.0 - game.skill[side.idx()].attack);
     let curl = passer.max_curl(false);
+    let weights = &game.weights[side.idx()];
     let range = if any_range {
         45.0..=900.0
     } else {
@@ -287,8 +293,11 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             let mut aerial = false;
             // Reserved for goal kicks, crosses and long balls, or duels never happen.
             let worth_it = distance > 230.0
-                && (passer.protected() || is_cross_option(game, from, point) || distance > 430.0);
-            if worth_it && safety < 0.2 && run <= distance / high + 0.20 {
+                && (passer.protected()
+                    || is_cross_option(game, from, point)
+                    || distance > 430.0
+                    || weights.long_ball > 0.0);
+            if worth_it && safety < 0.2 + weights.long_ball && run <= distance / high + 0.20 {
                 let over = aerial_safety(game, from, i, point);
                 if over > safety + 0.15 {
                     (aerial, safety, bow) = (true, over, 0.0);
@@ -302,7 +311,13 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             let room = nearest_opponent_to(game, side, point).min(180.0) / 180.0;
             let mut value = 0.25 + 1.6 * gain + 0.35 * room;
             if aerial && !passer.protected() {
-                value -= 0.40;
+                value -= 0.40 - weights.long_ball;
+            }
+            // Give it to the one they are built around, or whoever asks for it most.
+            if weights.feed == Some(i % 5) {
+                value += 0.28;
+            } else if r.has(Ability::TargetMan) {
+                value += 0.12;
             }
             if passer.protected() {
                 // A short ball near your own goal is asking for trouble.

@@ -32,7 +32,8 @@ pub(crate) fn clear_the_box(game: &mut Game, dt: f32) {
 
 /// How far the gloves reach beyond the body.
 pub(crate) fn arm_reach(p: &Player) -> f32 {
-    p.stats.height * 0.7 + p.stats.dive * 0.3
+    let arms = if p.has(Ability::Octopus) { 1.4 } else { 1.0 };
+    (p.stats.height * 0.7 + p.stats.dive * 0.3) * arms
 }
 
 fn lunge_speed(p: &Player) -> f32 {
@@ -204,7 +205,8 @@ pub(crate) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
         .abs();
     let fingertips = !game.ball.keeper_checked && miss > PLAYER_R + BALL_R;
     if was_shot && fingertips {
-        let grip = 0.45 + k.stats.hands * 0.04 - speed / 3_000.0;
+        let burning = if game.ball.burning { 0.35 } else { 0.0 };
+        let grip = 0.45 + k.stats.hands * 0.04 - speed / 3_000.0 - burning;
         if gen_range(0.0, 1.0) > grip {
             game.ball.keeper_checked = true;
             return false;
@@ -216,7 +218,12 @@ pub(crate) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
     if diving {
         hold -= 0.20;
     }
-    if fingertips || game.ball.wobble || (punches && speed > 250.0) {
+    if fingertips
+        || game.ball.wobble
+        || game.ball.burning
+        || game.ball.piercing
+        || (punches && speed > 250.0)
+    {
         hold = 0.0;
     }
     if game.ball.last_side == side {
@@ -230,6 +237,8 @@ pub(crate) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
             team.saves += 1;
             game.stats.teams[side.other().idx()].on_target += 1;
             game.players[idx].record.saves += 1;
+            game.cue(Cue::Save);
+            abilities::on_save(game, idx);
             if let Some(shooter) = game.ball.kicker {
                 game.players[shooter].record.on_target += 1;
             }

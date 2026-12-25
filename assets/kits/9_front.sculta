@@ -1,0 +1,4 @@
+crown = sphere(1.0, segs=48) | scale(1.18,1.05,0.50) | cut(box(4,4,2,at=(0,0,-1.0))) | move(0,0,0.70) | mat("navy", color=(0.13,0.18,0.33), roughness=0.8)
+band = cyl(0.98,0.26,segs=48) | move(0,0,0.62) | mat("band", color=(0.08,0.10,0.19), roughness=0.7)
+peak = sphere(0.72, segs=40) | scale(1.12,0.7,0.16) | move(0,-0.92,0.46) | mat("peak", color=(0.04,0.04,0.05), roughness=0.15)
+badge = sphere(0.14, segs=24) | scale(1,0.5,1) | move(0,-1.02,0.68) | mat("badge", color=(0.96,0.78,0.30), metallic=0.4, roughness=0.3)

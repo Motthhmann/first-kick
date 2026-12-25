@@ -1,10 +1,13 @@
 //! The main menu, settings, help, credits and the pause menu.
 use crate::app::{App, Screen};
 use crate::record::rating_of;
-use crate::render::{draw_pitch_and_players, draw_portrait, quality_color, role_color};
+use crate::render::{
+    draw_pitch_and_players, draw_portrait, draw_role_badge, quality_color, role_color,
+};
 use crate::results::{MAIN_COLUMNS, Row, draw_table};
-use crate::settings::{GOALS, LENGTHS, SPEEDS, Settings};
-use crate::squad::{ARCHETYPES, archetype};
+use crate::seed::Seed;
+use crate::settings::{GOALS, LENGTHS, SPEEDS, Settings, VOLUMES};
+use crate::squad::ARCHETYPES;
 use crate::ui::draw_text;
 use crate::ui::*;
 use crate::*;
@@ -34,8 +37,8 @@ pub(crate) fn main_menu(app: &mut App) {
 
     let running = app.game.in_progress();
     draw_text("First Kick", 48.0, 176.0, 76.0, TEXT);
-    let line = "Five a side, six matches. Lose one and the run is over.";
-    paragraph(line, 48.0, 220.0, 330.0, 22.0, SOFT);
+    let line = format!("Five a side, {RUN_LENGTH} matches. Lose one and the run is over.");
+    paragraph(&line, 48.0, 220.0, 330.0, 22.0, SOFT);
     let ui = &mut app.ui;
     let play = if running { "Continue run" } else { "Play" };
     let width = SIDE - 96.0;
@@ -82,7 +85,7 @@ pub(crate) fn main_menu(app: &mut App) {
     if quit {
         app.quit = true;
     } else if fresh || (go == Some(Screen::Match) && app.game.phase == Phase::Summary) {
-        app.new_run();
+        app.new_run(Seed::random());
     } else if let Some(screen) = go {
         app.open(screen);
     }
@@ -93,8 +96,9 @@ pub(crate) fn pause(app: &mut App) {
     cover(fade(BASE, 0.90));
     let App { ui, game, .. } = app;
     draw_text("Paused", 48.0, 120.0, 56.0, TEXT);
-    let line = format!("Match {} of {RUN_LENGTH}", game.stage);
-    draw_text(&line, 48.0, 156.0, BODY, SOFT);
+    let seed = game.seed.text();
+    let line = format!("Match {} of {RUN_LENGTH}, seed {seed}", game.stage);
+    draw_text(&line, 48.0, 156.0, 18.0, SOFT);
     if ui.button(Rect::new(48.0, 200.0, 272.0, 52.0), "Resume", Look::Primary) {
         game.paused = false;
         game.mouse_busy = true;
@@ -158,78 +162,113 @@ fn names<const N: usize, T>(list: &[(&'static str, T); N]) -> [&'static str; N] 
     std::array::from_fn(|i| list[i].0)
 }
 
+type Setting<'a> = (&'a str, &'a str, &'a [&'a str], usize);
+
 pub(crate) fn settings_screen(app: &mut App) {
     let leave = frame(&mut app.ui, "Settings");
+    let pages = ["Match", "Controls", "Sound and screen"];
+    let tabs = Rect::new(W - 48.0 - 540.0, 52.0, 540.0, 44.0);
+    if let Some(page) = app.ui.choice(tabs, &pages, app.settings_page) {
+        app.settings_page = page;
+    }
     let before = app.settings;
     let ui = &mut app.ui;
     let s = &mut app.settings;
     let on_off = ["Off", "On"];
-    let mut y = 124.0;
-    let mut group = |title: &str, rows: &mut [(&str, &str, &[&str], usize)], ui: &mut Ui| {
-        draw_text(title, 48.0, y + 20.0, LARGE, TEXT);
-        y += 40.0;
-        let area = Rect::new(48.0, y, 880.0, rows.len() as f32 * 64.0);
+    let mut show = |rows: &mut [Setting]| {
+        const ROW: f32 = 84.0;
+        let area = Rect::new(48.0, 124.0, W - 96.0, rows.len() as f32 * ROW);
         panel(area);
         for (n, (label, detail, options, value)) in rows.iter_mut().enumerate() {
-            let top = y + n as f32 * 64.0;
+            let top = area.y + n as f32 * ROW;
             if n > 0 {
-                rule(area.x + 20.0, top, area.w - 40.0);
+                rule(area.x + 24.0, top, area.w - 48.0);
             }
-            draw_text(label, area.x + 20.0, top + 28.0, 21.0, TEXT);
-            draw_text(detail, area.x + 20.0, top + 50.0, SMALL, MUTED);
-            let width = 120.0 * options.len() as f32;
-            let control = Rect::new(area.x + area.w - 20.0 - width, top + 12.0, width, 40.0);
+            draw_text(label, area.x + 24.0, top + 38.0, 23.0, TEXT);
+            draw_text(detail, area.x + 24.0, top + 62.0, 18.0, MUTED);
+            let width = 124.0 * options.len() as f32;
+            let control = Rect::new(area.x + area.w - 24.0 - width, top + 20.0, width, 44.0);
             if let Some(picked) = ui.choice(control, options, *value) {
                 *value = picked;
             }
         }
-        y += area.h + 28.0;
     };
-    let (speeds, lengths, goals) = (names(&SPEEDS), names(&LENGTHS), names(&GOALS));
-    let mut rows: [(&str, &str, &[&str], usize); 3] = [
-        ("Match speed", "How fast everything moves", &speeds, s.speed),
-        ("Match length", "From the next match on", &lengths, s.length),
-        (
-            "A match ends at",
-            "Or when the clock runs out",
-            &goals,
-            s.goals,
-        ),
-    ];
-    group("Match", &mut rows, ui);
-    (s.speed, s.length, s.goals) = (rows[0].3, rows[1].3, rows[2].3);
-    let targets = ["Ball", "Cursor"];
-    let mut rows: [(&str, &str, &[&str], usize); 4] = [
-        (
-            "Switch player",
-            "E picks whoever is nearest to this",
-            &targets,
-            s.switch_to_cursor as usize,
-        ),
-        (
-            "Control hints",
-            "The line at the bottom of a match",
-            &on_off,
-            s.hints as usize,
-        ),
-        (
-            "Player shouts",
-            "What players call out as they play",
-            &on_off,
-            s.shouts as usize,
-        ),
-        (
-            "Full screen",
-            "Or play in a window of any size",
-            &on_off,
-            s.fullscreen as usize,
-        ),
-    ];
-    group("Screen and controls", &mut rows, ui);
-    s.switch_to_cursor = rows[0].3 == 1;
-    s.hints = rows[1].3 == 1;
-    s.shouts = rows[2].3 == 1;
-    s.fullscreen = rows[3].3 == 1;
+    match app.settings_page {
+        0 => {
+            let (speeds, lengths, goals) = (names(&SPEEDS), names(&LENGTHS), names(&GOALS));
+            let mut rows: [Setting; 4] = [
+                ("Match speed", "How fast everything moves", &speeds, s.speed),
+                ("Match length", "From the next match on", &lengths, s.length),
+                (
+                    "A match ends at",
+                    "Or when the clock runs out",
+                    &goals,
+                    s.goals,
+                ),
+                (
+                    "Player shouts",
+                    "What players call out as they play",
+                    &on_off,
+                    s.shouts as usize,
+                ),
+            ];
+            show(&mut rows);
+            (s.speed, s.length, s.goals) = (rows[0].3, rows[1].3, rows[2].3);
+            s.shouts = rows[3].3 == 1;
+        }
+        1 => {
+            let mut rows: [Setting; 3] = [
+                (
+                    "Switch player",
+                    "E takes you to the player closest to this",
+                    &["Ball", "Mouse"],
+                    s.switch_to_cursor as usize,
+                ),
+                (
+                    "Slide tackle",
+                    "Where a slide goes when you let go of the right button",
+                    &["At the ball", "At the mouse"],
+                    s.slide_to_cursor as usize,
+                ),
+                (
+                    "Control hints",
+                    "The line at the bottom of a match that says what the mouse does",
+                    &on_off,
+                    s.hints as usize,
+                ),
+            ];
+            show(&mut rows);
+            s.switch_to_cursor = rows[0].3 == 1;
+            s.slide_to_cursor = rows[1].3 == 1;
+            s.hints = rows[2].3 == 1;
+        }
+        _ => {
+            let volumes = names(&VOLUMES);
+            let mut rows: [Setting; 3] = [
+                (
+                    "Sound effects",
+                    "Kicks, whistles, the net and the menus",
+                    &volumes,
+                    s.effects,
+                ),
+                (
+                    "Crowd",
+                    "Gets louder as the ball nears a goal",
+                    &volumes,
+                    s.crowd,
+                ),
+                (
+                    "Full screen",
+                    "Or play in a window of any size",
+                    &on_off,
+                    s.fullscreen as usize,
+                ),
+            ];
+            show(&mut rows);
+            (s.effects, s.crowd) = (rows[0].3, rows[1].3);
+            s.fullscreen = rows[2].3 == 1;
+        }
+    }
     let defaults = Rect::new(224.0, 728.0, 200.0, 48.0);
     if app.ui.button(defaults, "Reset to default", Look::Plain) {
         app.settings = Settings::default();
@@ -308,8 +347,8 @@ fn controls_page() {
         124.0,
         &[
             (&["Right click"], "Hold, then let go to slide"),
-            (&["E"], "Switch player"),
-            (&["V"], "Nearest to the ball or to the cursor"),
+            (&["E"], "Switch to the closest player to the ball"),
+            (&["V"], "Switch by closest to ball or mouse"),
         ],
     );
     key_group(
@@ -377,19 +416,19 @@ fn playing_page(game: &Game) {
     block(
         648.0,
         124.0,
-        264.0,
+        284.0,
         "A run",
         &[
-            "Six matches against six teams. The first defeat ends the run.",
+            "Eight matches against eight of sixteen teams, the hardest near the end. One defeat ends the run.",
             "Your goals earn an upgrade card. So does winning, with better odds.",
             "Upgrades stay with the player who gets them. Conceding earns nothing.",
-            "Teams get stronger and bring more abilities as the run goes on.",
+            "The seed decides opponents, names and cards. Type one on the team sheet to play the same run again.",
         ],
     );
     block(
         648.0,
-        404.0,
-        300.0,
+        424.0,
+        280.0,
         "Match ratings",
         &[
             "Everyone starts on 6.0. Goals, assists, passes that lead to shots, tackles and interceptions push it up.",
@@ -401,38 +440,25 @@ fn playing_page(game: &Game) {
 }
 
 fn players_page() {
-    let area = Rect::new(48.0, 124.0, 1184.0, 316.0);
+    let area = Rect::new(48.0, 124.0, 1184.0, 372.0);
     panel(area);
     draw_text("Archetypes", 68.0, 160.0, 22.0, TEXT);
-    let line =
-        "Any archetype can play anywhere. It sets their stats and which cards they are dealt most.";
+    let line = "Everyone carries the sign of theirs. Any of them can play anywhere.";
     draw_text(line, 200.0, 160.0, 19.0, SOFT);
     for (n, kind) in ARCHETYPES.iter().enumerate() {
-        let y = 180.0 + n as f32 * 62.0;
-        rule(68.0, y, 1144.0);
-        let mut face = Player::new(
-            kind.name,
-            [9, 10, 7, 4][n],
-            Side::Home,
-            kind.role,
-            Stats::field(),
-        );
-        face.kit = 0;
-        draw_portrait(&face, vec2(92.0, y + 31.0), 18.0);
-        draw_text(kind.name, 128.0, y + 38.0, 22.0, role_color(kind.role));
-        draw_text(kind.detail, 280.0, y + 38.0, 19.0, SOFT);
-        let cards: Vec<&str> = archetype(kind.role)
-            .favours
-            .iter()
-            .map(|s| s.name())
-            .collect();
-        draw_right(&cards.join(", "), 1212.0, y + 38.0, 19.0, TEXT);
+        let x = 68.0 + (n / 5) as f32 * 584.0;
+        let y = 180.0 + (n % 5) as f32 * 61.0;
+        rule(x, y, 560.0);
+        draw_role_badge(kind.role, vec2(x + 18.0, y + 31.0), 14.0);
+        draw_text(kind.name, x + 48.0, y + 38.0, 22.0, role_color(kind.role));
+        draw_text(kind.detail, x + 158.0, y + 27.0, 18.0, SOFT);
+        draw_text(kind.trait_text, x + 158.0, y + 50.0, SMALL, MUTED);
     }
-    let area = Rect::new(48.0, 456.0, 1184.0, 248.0);
+    let area = Rect::new(48.0, 508.0, 1184.0, 204.0);
     panel(area);
-    draw_text("Upgrade cards", 68.0, 492.0, 22.0, TEXT);
-    let line = "About two in three cards suit the player's archetype. The rest can be anything.";
-    draw_text(line, 228.0, 492.0, 19.0, SOFT);
+    draw_text("Upgrade cards", 68.0, 542.0, 22.0, TEXT);
+    let line = "Each comes with something to wear. The best shows, and you can change it on the team sheet.";
+    draw_text(line, 228.0, 542.0, 19.0, SOFT);
     let rows = [
         (1, "A stat goes up"),
         (2, "A trade between stats, or a small ability"),
@@ -446,14 +472,14 @@ fn players_page() {
         ),
     ];
     for (n, (quality, text)) in rows.into_iter().enumerate() {
-        let y = 512.0 + n as f32 * 46.0;
+        let y = 558.0 + n as f32 * 37.0;
         rule(68.0, y, 1144.0);
         let color = quality_color(quality);
         for pip in 0..quality {
-            draw_circle(76.0 + pip as f32 * 20.0, y + 24.0, 6.0, color);
+            draw_circle(76.0 + pip as f32 * 20.0, y + 19.0, 6.0, color);
         }
-        draw_text(&format!("Quality {quality}"), 176.0, y + 30.0, BODY, color);
-        draw_text(text, 296.0, y + 30.0, 19.0, SOFT);
+        draw_text(&format!("Quality {quality}"), 176.0, y + 25.0, BODY, color);
+        draw_text(text, 296.0, y + 25.0, 19.0, SOFT);
     }
 }
 
@@ -463,14 +489,21 @@ pub(crate) fn credits(app: &mut App) {
     for (what, who) in [
         ("Game", "First Kick, a five-a-side roguelite"),
         ("Made by", "motthhmann on GitHub"),
+        (
+            "Contributor",
+            "Claude, by Anthropic. This game was made with its support",
+        ),
         ("Engine", "Macroquad, by not-fl3 and contributors"),
         ("Typeface", "Barlow, by Jeremy Tribby"),
         ("Team looks", "Modelled in Sculta"),
+        ("Sounds", "Freesound contributors and Kenney"),
     ] {
         draw_text(what, 48.0, y, SMALL, MUTED);
         y = paragraph(who, 48.0, y + 26.0, 380.0, 21.0, TEXT) + 22.0;
     }
     let texts = [
+        ("First Kick", include_str!("../../LICENSE")),
+        ("Sounds", include_str!("../../assets/licences/SOUNDS.txt")),
         ("Typeface", include_str!("../../assets/licences/OFL.txt")),
         (
             "Libraries",
@@ -478,8 +511,9 @@ pub(crate) fn credits(app: &mut App) {
         ),
     ];
     draw_text("Licences", 480.0, 84.0, LARGE, TEXT);
-    let tabs = Rect::new(W - 48.0 - 280.0, 52.0, 280.0, 44.0);
-    if let Some(picked) = app.ui.choice(tabs, &[texts[0].0, texts[1].0], app.licence) {
+    let tabs = Rect::new(W - 48.0 - 520.0, 52.0, 520.0, 44.0);
+    let titles = names(&texts);
+    if let Some(picked) = app.ui.choice(tabs, &titles, app.licence) {
         app.licence = picked;
         app.scroll = 0.0;
     }
@@ -487,7 +521,15 @@ pub(crate) fn credits(app: &mut App) {
     panel(area);
     let row = 24.0;
     let mut lines = Vec::new();
-    for line in texts[app.licence].1.lines() {
+    // The licence text comes in short lines, which are joined to fill the panel.
+    let text = texts[app.licence].1.replace('\r', "");
+    let text = if app.licence == 0 {
+        let paragraphs = text.split("\n\n").map(|p| p.replace('\n', " "));
+        paragraphs.collect::<Vec<_>>().join("\n\n")
+    } else {
+        text
+    };
+    for line in text.lines() {
         let mut parts = wrapped(line, area.w - 64.0, 18.0);
         if parts.is_empty() {
             parts.push(String::new());
