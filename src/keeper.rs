@@ -13,6 +13,23 @@ pub(super) fn in_own_box(side: Side, pos: Vec2) -> bool {
         && (pos.y - H * 0.5).abs() < (H - 68.0) * 0.215
 }
 
+/// The keeper holding the ball in their box, waiting to restart play.
+pub(super) fn goal_kick(game: &Game) -> Option<usize> {
+    game.ball.carrier.filter(|c| game.players[*c].protected())
+}
+
+/// Opponents have to leave the box while the keeper has the ball.
+pub(super) fn clear_the_box(game: &mut Game, dt: f32) {
+    let Some(side) = goal_kick(game).map(|k| game.players[k].side) else {
+        return;
+    };
+    for p in game.players.iter_mut() {
+        if p.side != side && in_own_box(side, p.pos) {
+            p.pos.x += side.sign() * 330.0 * dt;
+        }
+    }
+}
+
 /// How far the gloves reach beyond the body.
 pub(super) fn arm_reach(p: &Player) -> f32 {
     p.stats.height * 0.7 + p.stats.dive * 0.3
@@ -109,7 +126,9 @@ fn face_shot(game: &mut Game, idx: usize, dt: f32) {
             _ => (ball.pos, ball.vel),
         };
         let time = ((k.pos.x - from.x) / vel.x).clamp(0.0, 1.2);
-        let blur = (vel.length() * 0.05 - k.stats.reaction * 1.5).max(4.0);
+        let blur = (vel.length() * 0.05 - k.stats.reaction * 1.5).max(4.0)
+            // Nobody can tell where a knuckleball will end up.
+            + if ball.wobble { 50.0 } else { 0.0 };
         let reach = GOAL_HALF + 6.0;
         let y = (from.y + vel.y * time + gen_range(-blur, blur))
             .clamp(H * 0.5 - reach, H * 0.5 + reach);
@@ -153,10 +172,19 @@ fn carry(game: &mut Game, idx: usize, dt: f32) {
     if game.players[idx].decision_timer > 0.0 {
         return;
     }
-    game.players[idx].decision_timer = 0.40;
+    game.players[idx].decision_timer = 0.15;
+    // Give the opponents time to back off and teammates time to start their runs.
+    let side = game.players[idx].side;
+    let crowded = game
+        .players
+        .iter()
+        .any(|p| p.side != side && p.pos.distance(game.players[idx].pos) < 260.0);
     let must_release = game.hold_time > 2.0;
+    if game.hold_time < 0.9 || (crowded && !must_release) {
+        return;
+    }
     if let Some(plan) = plan_pass(game, idx, must_release) {
-        if plan.score > 0.45 || must_release {
+        if plan.score > 0.30 || must_release {
             game.kick(idx, Kick::pass(&plan));
             game.phrase("PLAYING OUT!", Some(idx), game.players[idx].pos, WHITE);
         }
@@ -188,7 +216,7 @@ pub(super) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
     if diving {
         hold -= 0.20;
     }
-    if fingertips || (punches && speed > 250.0) {
+    if fingertips || game.ball.wobble || (punches && speed > 250.0) {
         hold = 0.0;
     }
     if game.ball.last_side == side {
@@ -229,6 +257,7 @@ pub(super) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
     game.ball.is_shot = false;
     game.ball.bend_to = None;
     game.ball.wobble = false;
+    game.ball.flight = 0.0;
     game.ball.aim_target = None;
     game.ball.last_side = side;
     game.ball.kicker = None;

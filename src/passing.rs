@@ -9,6 +9,8 @@ use macroquad::rand::gen_range;
 
 /// Share of its speed the ball loses per second, so speed falls evenly with distance.
 pub(super) const DRAG: f32 = 0.65;
+/// Share of its speed a high pass keeps when it lands.
+pub(super) const LANDING_SPEED: f32 = 0.22;
 
 pub(super) fn ball_time(speed: f32, distance: f32) -> f32 {
     let left = 1.0 - DRAG * distance / speed.max(1.0);
@@ -29,6 +31,12 @@ pub(super) fn travel_time(p: &Player, point: Vec2) -> f32 {
 }
 
 fn ball_after(ball: &Ball, seconds: f32) -> Vec2 {
+    if let Some((left, lands)) = ball.landing() {
+        let direction = ball.vel.normalize_or_zero();
+        let speed = ball.vel.length() * LANDING_SPEED;
+        let rolled = speed / DRAG * (1.0 - (-DRAG * (seconds - lands).max(0.0)).exp());
+        return clamp_pitch(ball.pos + direction * (left + rolled), BALL_R);
+    }
     let speed = ball.vel.length();
     let distance = speed / DRAG * (1.0 - (-DRAG * seconds).exp());
     let point = match ball.bend_to {
@@ -46,10 +54,12 @@ fn ball_after(ball: &Ball, seconds: f32) -> Vec2 {
 /// The first place this player can meet the moving ball, and how long it takes.
 pub(super) fn intercept(game: &Game, i: usize) -> (Vec2, f32) {
     let p = &game.players[i];
+    // Nobody reaches a high pass before it comes down.
+    let lands = game.ball.landing().map_or(0.0, |(_, lands)| lands);
     for step in 0..24 {
         let seconds = step as f32 * 0.07;
         let point = ball_after(&game.ball, seconds);
-        if travel_time(p, point) <= seconds {
+        if seconds >= lands && travel_time(p, point) <= seconds {
             return (point, seconds);
         }
     }
@@ -122,6 +132,27 @@ pub(super) fn pass_safety(
     ((margin + 0.05) / 0.30).clamp(0.0, 1.0)
 }
 
+/// Speed of a high pass. It keeps this until it lands, so it beats any ground pass.
+pub(super) fn aerial_speed(p: &Player, distance: f32) -> f32 {
+    // Short ones still need a moment in the air.
+    (560.0 + p.stats.pass * 45.0).min(distance / 0.35)
+}
+
+/// 0 to 1: how likely the receiver is to be first where a high pass lands.
+pub(super) fn aerial_safety(game: &Game, i: usize, receiver: usize, to: Vec2) -> f32 {
+    let p = &game.players[i];
+    let distance = p.pos.distance(to);
+    let lands = distance / aerial_speed(p, distance);
+    let met = lands.max(travel_time(&game.players[receiver], to));
+    let margin = game
+        .players
+        .iter()
+        .filter(|o| o.side != p.side && (!o.keeper || in_own_box(o.side, to)))
+        .map(|o| travel_time(o, to) + 0.15 - met)
+        .fold(f32::MAX, f32::min);
+    ((margin + 0.05) / 0.30).clamp(0.0, 1.0)
+}
+
 /// Turn a kicked ball toward its target: passes toward the receiver, shots back
 /// inside the posts. Better passers and shooters get more of it.
 pub(super) fn home_in(game: &mut Game, dt: f32) {
@@ -129,7 +160,7 @@ pub(super) fn home_in(game: &mut Game, dt: f32) {
     // A curling or swerving ball already has a path of its own.
     let Some(kicker) = ball
         .kicker
-        .filter(|_| ball.bend_to.is_none() && !ball.wobble)
+        .filter(|_| ball.bend_to.is_none() && !ball.wobble && ball.flight == 0.0)
     else {
         return;
     };
@@ -147,18 +178,17 @@ pub(super) fn home_in(game: &mut Game, dt: f32) {
     } else if let Some(receiver) = ball.aim_target {
         let r = &game.players[receiver];
         let gap = r.pos.distance(ball.pos);
-        let strength = if ball.is_cross { 1.6 } else { 1.0 };
         // Into space the pull starts late, or it would drag the ball back to where
         // the runner set off from.
         let range = if ball.through {
             30.0 + 7.0 * skill.pass
         } else {
-            (60.0 + 16.0 * skill.pass) * strength
+            60.0 + 16.0 * skill.pass
         };
         if gap > range {
             return;
         }
-        (r.pos - ball.pos, 0.30 * skill.pass * strength)
+        (r.pos - ball.pos, 0.30 * skill.pass)
     } else {
         return;
     };
@@ -177,6 +207,7 @@ pub(super) struct PassPlan {
     pub(super) speed: f32,
     pub(super) bow: f32,
     pub(super) through: bool,
+    pub(super) aerial: bool,
     pub(super) score: f32,
 }
 
@@ -216,7 +247,7 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
         for (point, through) in spots {
             let distance = origin.distance(point);
             if point != clamp_pitch(point, 42.0)
-                || !range.contains(&distance)
+                || !(45.0..=900.0).contains(&distance)
                 || (in_corner(side, point) && !any_range)
             {
                 continue;
@@ -226,18 +257,17 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             } else {
                 pass_speed(passer, distance, 240.0)
             };
-            if speed - DRAG * distance < 60.0 {
-                continue;
-            }
-            let ball_arrives = ball_time(speed, distance);
             let patience = if through { 0.40 } else { 0.15 };
-            if travel_time(r, point) > ball_arrives + patience {
-                continue;
-            }
-            let straight = pass_safety(game, from, i, point, 0.0, speed);
+            let run = travel_time(r, point);
+            let on_ground = range.contains(&distance)
+                && speed - DRAG * distance >= 60.0
+                && run <= ball_time(speed, distance) + patience;
             let mut bow = 0.0;
-            let mut safety = straight;
-            if straight < 0.9 {
+            let mut safety = -1.0;
+            if on_ground {
+                safety = pass_safety(game, from, i, point, 0.0, speed);
+            }
+            if on_ground && safety < 0.9 {
                 // Bend it around whoever is in the way.
                 for option in [-curl, curl] {
                     let curled = pass_safety(game, from, i, point, option, speed);
@@ -246,14 +276,37 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
                     }
                 }
             }
+            // Go over the top when the way along the ground is shut or too long.
+            let high = aerial_speed(passer, distance);
+            let mut aerial = false;
+            // Reserved for goal kicks, crosses and long balls, or duels never happen.
+            let worth_it = distance > 230.0
+                && (passer.protected() || is_cross_option(game, from, point) || distance > 430.0);
+            if worth_it && safety < 0.2 && run <= distance / high + 0.20 {
+                let over = aerial_safety(game, from, i, point);
+                if over > safety + 0.15 {
+                    (aerial, safety, bow) = (true, over, 0.0);
+                }
+            }
+            if safety < 0.0 {
+                continue;
+            }
+            let speed = if aerial { high } else { speed };
             let gain = threat(side, point) - here;
             let room = nearest_opponent_to(game, side, point).min(180.0) / 180.0;
             let mut value = 0.25 + 1.6 * gain + 0.35 * room;
+            if aerial && !passer.protected() {
+                value -= 0.40;
+            }
+            if passer.protected() {
+                // A short ball near your own goal is asking for trouble.
+                value += (point.x - origin.x) * side.sign() * 0.0006 - 0.15;
+            }
             if through {
                 value += 0.6 * gain.max(0.0) - 0.06;
             }
             if is_cross_option(game, from, point) {
-                value += 0.22;
+                value += if aerial { -0.25 } else { 0.22 };
             }
             let score = safety * value
                 - (1.0 - safety) * 0.60
@@ -267,6 +320,7 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
                     speed,
                     bow,
                     through,
+                    aerial,
                     score,
                 });
             }
@@ -315,6 +369,9 @@ mod tests {
         let mut game = scene(&[(1, 500.0, 400.0), (2, 500.0, 620.0), (8, 545.0, 620.0)]);
         // Too slow to be sent running past the marker instead.
         game.players[2].stats.speed = 3.0;
+        // Nobody else is available.
+        game.players[0].stun_timer = 9.0;
+        game.players[3].stun_timer = 9.0;
         let plan = plan_pass(&game, 1, false).unwrap();
         assert_eq!(plan.receiver, 2);
         let gap = plan.point.distance(game.players[8].pos);

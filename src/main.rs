@@ -349,8 +349,12 @@ struct Ball {
     curled: bool,
     through: bool,
     is_cross: bool,
-    // A cross flies over everyone but its receiver and the keepers for this far.
+    // How far from the kick a high pass lands. Zero on the ground.
     flight: f32,
+    // Where a knuckleball ends up after all its swerving.
+    aim: Vec2,
+    // The player asked for this pass, so they run to it whatever keys are held.
+    called: bool,
     // Knuckleball, and whether the keeper falls for its fake twin.
     wobble: bool,
     fools_keeper: bool,
@@ -359,11 +363,16 @@ struct Ball {
 }
 
 impl Ball {
-    // How far through its flight a cross is, from 0 to 1. None on the ground.
+    // How far through its flight a high pass is, from 0 to 1. None on the ground.
     fn flying(&self) -> Option<f32> {
         let share = self.kick_pos.distance(self.pos) / self.flight.max(1.0);
-        let loose = self.carrier.is_none() && self.aim_target.is_some();
-        (loose && self.flight > 0.0 && share < 1.0).then_some(share)
+        (self.carrier.is_none() && self.flight > 0.0).then_some(share.min(1.0))
+    }
+
+    // Distance and seconds until a high pass lands.
+    fn landing(&self) -> Option<(f32, f32)> {
+        let left = (1.0 - self.flying()?) * self.flight;
+        Some((left, left / self.vel.length().max(1.0)))
     }
 }
 
@@ -386,6 +395,8 @@ impl Default for Ball {
             through: false,
             is_cross: false,
             flight: 0.,
+            aim: Vec2::ZERO,
+            called: false,
             wobble: false,
             fools_keeper: false,
             slow_motion: false,
@@ -393,6 +404,9 @@ impl Default for Ball {
         }
     }
 }
+
+// How long a teammate has to answer a call for the ball.
+const CALL_LIFE: f32 = 2.0;
 
 struct Call {
     point: Vec2,
@@ -414,6 +428,8 @@ struct Kick {
     full_power: bool,
     receiver: Option<usize>,
     through: bool,
+    // Over everyone's heads, landing at `to`.
+    aerial: bool,
 }
 
 impl Kick {
@@ -426,6 +442,7 @@ impl Kick {
             full_power: false,
             receiver: None,
             through: false,
+            aerial: false,
         }
     }
 
@@ -438,6 +455,7 @@ impl Kick {
             full_power: false,
             receiver: Some(plan.receiver),
             through: plan.through,
+            aerial: plan.aerial,
         }
     }
 }
@@ -502,6 +520,10 @@ struct Game {
     // movement keys change from what they were at the kick.
     auto_run: Option<Vec2>,
     last_movement: Vec2,
+    // Opponents hold their shape for this long after a goal kick.
+    restart_timer: f32,
+    // The key for a high pass is held.
+    lofted: bool,
     // How far the selected player has charged a slide, from 0 to 1.
     tackle_charge: Option<f32>,
     popups: Vec<FloatingPhrase>,
@@ -722,6 +744,8 @@ impl Game {
             call: None,
             auto_run: None,
             last_movement: Vec2::ZERO,
+            restart_timer: 0.,
+            lofted: false,
             tackle_charge: None,
             popups: Vec::new(),
             particles: Vec::new(),
@@ -775,6 +799,7 @@ impl Game {
         self.call = None;
         self.auto_run = None;
         self.tackle_charge = None;
+        self.restart_timer = 0.0;
         self.possession_grace = 0.0;
         self.grace_carrier = None;
         self.celebration_timer = 0.0;
@@ -820,8 +845,6 @@ impl Game {
         p.kick_timer = 0.28;
         p.facing = direction;
         let curled = bow.abs() > 0.02;
-        // Weak crosses drop early, where a defender can reach them.
-        let carry = (0.25 + 0.07 * p.stats.pass).min(0.9);
         let team = &mut self.stats.teams[p.side.idx()];
         if kick.shot {
             team.shots += 1;
@@ -844,8 +867,14 @@ impl Game {
             curled,
             through: kick.through,
             is_cross,
-            flight: if is_cross {
-                p.pos.distance(kick.to) * carry
+            aim: vec2(
+                kick.to.x,
+                kick.to
+                    .y
+                    .clamp(H * 0.35 + BALL_R * 2.0, H * 0.65 - BALL_R * 2.0),
+            ),
+            flight: if kick.aerial {
+                p.pos.distance(kick.to)
             } else {
                 0.0
             },
@@ -869,6 +898,7 @@ impl Game {
         let to_me = !self.autoplay && kick.receiver == Some(self.selected);
         self.auto_run = to_me.then_some(self.last_movement);
         if to_me {
+            self.ball.called = self.call.is_some();
             self.call = None;
         }
     }
@@ -975,6 +1005,7 @@ impl Game {
         self.ball.is_shot = false;
         self.ball.bend_to = None;
         self.ball.wobble = false;
+        self.ball.flight = 0.0;
         self.ball.aim_target = None;
         self.auto_run = None;
         if side == Side::Away || player == self.selected {

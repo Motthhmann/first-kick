@@ -4,9 +4,10 @@ use super::*;
 use crate::abilities::update_abilities;
 use crate::dribble::{self, knock_on};
 use crate::duel::{ai_slides, resolve_slides, update_pressure};
-use crate::keeper::update_keeper;
+use crate::keeper::{clear_the_box, goal_kick, update_keeper};
 use crate::passing::{
-    arc_point, ball_time, intercept, pass_safety, pass_speed, plan_pass, through_speed, travel_time,
+    aerial_safety, aerial_speed, arc_point, intercept, pass_safety, pass_speed, plan_pass,
+    through_speed, travel_time,
 };
 use macroquad::rand::gen_range;
 
@@ -488,47 +489,88 @@ fn try_knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
 
 /// Play the pass the player asked for, if it is on. Returns true after a kick.
 pub(super) fn answer_call(game: &mut Game, i: usize) -> bool {
-    let Some(point) = game.call.as_ref().map(|c| c.point) else {
+    let Some((point, life)) = game.call.as_ref().map(|c| (c.point, c.life)) else {
         return false;
     };
     let (p, me) = (&game.players[i], &game.players[game.selected]);
     if game.hold_time < 0.12 || i == game.selected || p.side == Side::Away {
         return false;
     }
-    let through = me.pos.distance(point) > PLAYER_R * 2.5;
-    let to = if through {
-        point
+    // Aim where they will be: on the way to the spot, or ahead of their own run.
+    let run = if me.move_target.is_some() {
+        (point - me.pos).clamp_length_max(player_speed(me) * 1.2)
     } else {
-        me.pos + me.vel * 0.2
+        me.vel * 0.7
     };
-    let speed = if through {
+    let to = clamp_pitch(me.pos + run, PLAYER_R);
+    let through = run.length() > PLAYER_R * 2.5;
+    let distance = p.pos.distance(to);
+    let ground = if through {
         through_speed(p, me, to)
     } else {
-        pass_speed(p, p.pos.distance(to), 240.0)
+        pass_speed(p, distance, 240.0)
     };
     let curl = p.max_curl(false);
-    let safety = |bow: f32| pass_safety(game, i, game.selected, to, bow, speed);
+    let safety = |bow: f32| pass_safety(game, i, game.selected, to, bow, ground);
     let bow = [0.0, -curl, curl]
         .into_iter()
         .max_by(|a, b| safety(*a).total_cmp(&safety(*b)))
         .unwrap_or(0.0);
-    let reachable = travel_time(me, to) < ball_time(speed, p.pos.distance(to)) + 0.5;
-    if safety(bow) < 0.35 || !reachable {
+    let high = aerial_safety(game, i, game.selected, to);
+    let aerial = safety(bow) < 0.35 && distance > 150.0 && high > safety(bow);
+    // Look for a good moment first, then play it anyway.
+    let chance = if aerial { high } else { safety(bow) };
+    if chance < 0.35 && life > CALL_LIFE - 0.7 {
         return false;
     }
     let pos = p.pos;
     let kick = Kick {
         to,
-        speed,
+        speed: if aerial {
+            aerial_speed(p, distance)
+        } else {
+            ground
+        },
         bow,
         shot: false,
         full_power: false,
         receiver: Some(game.selected),
         through,
+        aerial,
     };
     game.kick(i, kick);
     game.phrase("YOURS!", Some(i), pos, WHITE);
     true
+}
+
+// While their keeper has the ball in the box: two go long and two come short,
+// each to whichever of their spots is most open.
+fn goal_kick_run(game: &Game, i: usize) -> Vec2 {
+    let p = &game.players[i];
+    let (depth, lanes): (f32, &[f32]) = match p.role {
+        PlayerRole::Striker => (0.66, &[0.35, 0.50, 0.65]),
+        PlayerRole::Winger => (0.54, &[0.15, 0.85]),
+        PlayerRole::Playmaker => (0.36, &[0.30, 0.70]),
+        _ => (0.22, &[0.16, 0.84]),
+    };
+    let x = if p.side == Side::Home {
+        depth
+    } else {
+        1.0 - depth
+    };
+    let room = |spot: Vec2| {
+        let near = if spot.distance(p.run_target) < 40.0 {
+            40.0
+        } else {
+            0.0
+        };
+        nearest_opponent_to(game, p.side, spot) - spot.distance(p.pos) * 0.15 + near
+    };
+    lanes
+        .iter()
+        .map(|y| vec2(W * x, H * y))
+        .max_by(|a, b| room(*a).total_cmp(&room(*b)))
+        .unwrap_or(p.pos)
 }
 
 // Shoot, pass, burst away or dribble.
@@ -568,7 +610,14 @@ pub(super) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
         let threshold =
             game.weights[side.idx()].pass_threshold - 0.50 * strain - 0.05 * game.hold_time;
         if must_release || plan.score > threshold {
-            game.kick(i, Kick::pass(&plan));
+            let mut kick = Kick::pass(&plan);
+            if plan.aerial {
+                // Less skilled teams do not land it exactly where they want.
+                let miss = 200.0 * (1.0 - game.skill[side.idx()].attack);
+                let off = vec2(gen_range(-miss, miss), gen_range(-miss, miss));
+                kick.to = clamp_pitch(kick.to + off, PLAYER_R);
+            }
+            game.kick(i, kick);
             let (phrases, color): (&[&str], _) = if game.ball.is_cross {
                 (
                     &["BACK POST!", "ACROSS THE FACE!", "IN IT GOES!"],
@@ -638,6 +687,15 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
     }
     let carrier = game.ball.carrier;
     let attacking_side = carrier.map_or(game.ball.last_side, |c| game.players[c].side);
+    let restart = goal_kick(game).is_some();
+    let far = game.ball.pos.distance(own_goal(attacking_side)) > 380.0;
+    game.restart_timer = if restart {
+        1.6
+    } else if far {
+        0.0
+    } else {
+        (game.restart_timer - dt).max(0.0)
+    };
     let receiver = game.ball.aim_target.filter(|_| carrier.is_none());
     // Where the attack is, or is about to be.
     let focus_player = carrier.or(receiver);
@@ -692,6 +750,20 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
         {
             urgent = true;
             point
+        } else if restart || (!attacking && game.restart_timer > 0.0) {
+            urgent = true;
+            if attacking {
+                game.players[i].run_target = goal_kick_run(game, i);
+                game.players[i].run_target
+            } else {
+                // Back off and let them restart, as at a real goal kick.
+                let spot = shape_target(i, play, formation_of(game, side), false);
+                let goal = target_goal(side).x;
+                vec2(
+                    goal - side.sign() * (goal - spot.x).abs().max(430.0),
+                    spot.y,
+                )
+            }
         } else if attacking {
             if game.players[i].run_timer <= 0.0 {
                 game.players[i].run_target = support_spot(game, i, play);
@@ -783,6 +855,7 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
         update_keeper(game, keeper, dt);
     }
 
+    clear_the_box(game, dt);
     ai_slides(game, controlled, dt);
     resolve_slides(game, dt);
     update_abilities(game, dt);

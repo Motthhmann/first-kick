@@ -2,7 +2,7 @@ use super::*;
 use crate::ai::{clamp_pitch, nrm};
 use crate::dribble::{self, Move, knock_on};
 use crate::duel::slide_tackle;
-use crate::passing::{pass_safety, pass_speed, through_speed, travel_time};
+use crate::passing::{aerial_speed, pass_safety, pass_speed, through_speed, travel_time};
 use crate::render::{formation_button, switch_button};
 use macroquad::rand::gen_range;
 
@@ -54,8 +54,31 @@ pub(super) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
     let target = receiver_for(game, carrier, cursor);
     // Right on the goal line there is nobody to pass to.
     let to_feet = target.is_some_and(|(_, through)| !through) && cursor.x < W - 70.0;
-    if let Some((receiver, through)) = target.filter(|_| to_feet || !aims_at_goal(cursor)) {
+    if let Some((receiver, through)) =
+        target.filter(|_| to_feet || game.lofted || !aims_at_goal(cursor))
+    {
         let r = &game.players[receiver];
+        if game.lofted {
+            // Lead a moving teammate by the time the ball is in the air.
+            let distance = p.pos.distance(cursor);
+            let time = distance / aerial_speed(p, distance);
+            let to = if through {
+                cursor
+            } else {
+                r.pos + r.vel * time
+            };
+            let to = clamp_pitch(to, PLAYER_R);
+            return Some(Kick {
+                to,
+                speed: aerial_speed(p, p.pos.distance(to)),
+                bow: 0.0,
+                shot: false,
+                full_power: false,
+                receiver: Some(receiver),
+                through,
+                aerial: true,
+            });
+        }
         let to = if through {
             clamp_pitch(cursor, PLAYER_R)
         } else {
@@ -83,6 +106,7 @@ pub(super) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
             full_power: false,
             receiver: Some(receiver),
             through,
+            aerial: false,
         });
     }
     let direction = nrm(cursor - p.pos);
@@ -189,6 +213,7 @@ pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
         switch_player(game, cursor);
     }
 
+    game.lofted = is_key_down(KeyCode::Space);
     let mine = game.ball.carrier == Some(game.selected);
     if !mine {
         game.aim = false;
@@ -271,9 +296,14 @@ pub(super) fn teammate_has_ball(game: &Game) -> bool {
 fn call_for_pass(game: &mut Game, cursor: Vec2) {
     let point = clamp_pitch(cursor, PLAYER_R);
     let me = &mut game.players[game.selected];
-    me.move_target = Some(point);
+    // With a movement key held they get it on the run instead.
+    let steering = movement_input().0 != Vec2::ZERO;
+    me.move_target = (!steering).then_some(point);
     let pos = me.pos;
-    game.call = Some(Call { point, life: 2.0 });
+    game.call = Some(Call {
+        point,
+        life: CALL_LIFE,
+    });
     game.phrase("PASS IT!", Some(game.selected), pos, WHITE);
 }
 

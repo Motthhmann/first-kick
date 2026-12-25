@@ -1,6 +1,6 @@
 # Five-a-side Roguelite prototype
 
-Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.7.1.0`.
+Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.7.2.0`.
 
 ## Run
 
@@ -30,14 +30,15 @@ You only ever control the player with the yellow ring. The bar at the bottom of 
 **With the ball**
 
 - **Left click, aim, let go.** Point at the goal to shoot; holding longer shoots harder. Point anywhere else to pass there: on a teammate it goes to their feet, and into space the teammate who gets there first runs onto it. The label and the ring show who that is before you let go. Let go on your own player to cancel.
-- Passes home in on teammates and shots home in on goal, more so the higher the Pass or Shot stat. A pass from the wing into the box is a cross: it flies over defenders, for longer with a better Pass stat.
+- Passes home in on teammates and shots home in on goal, more so the higher the Pass or Shot stat.
+- **Hold Space** while aiming for a **high pass**: a cross, or a long ball from the back. It flies over everyone, lands exactly at the marker, and is won by whoever is closest there. A better Pass stat makes it faster.
 - Control moves to the receiver, who runs to the ball alone until you press a different movement key.
 - **Right click** does a skill move toward the cursor: a burst when the way is clear, a roulette around one defender, or a zigzag past several. It costs stamina and lowers the pressure bar, and slides miss during a roulette or zigzag. **While sprinting** it knocks the ball ahead to race for instead.
 - With a curl upgrade, **drag sideways while aiming** a shot to bend it.
 
 **When a teammate has the ball**
 
-- **Left click a spot** to run there and ask for the ball. They pass if it is on, and say so if it is not.
+- **Left click a spot** to run there and ask for the ball. They pass along the ground or over the top, within about a second, and your player runs to it. Hold a movement key while clicking to get it in your stride instead.
 - **E** or a click on them takes over the player with the ball. **Right click** sends your player to the cursor.
 
 **Without the ball**
@@ -53,7 +54,7 @@ After your own goal, pick a player and then an upgrade card. Conceding gives no 
 
 A run is six matches and ends with the first defeat. Upgrades carry over. Winning a match gives a pick with better odds, and then the next opponent is a little stronger and has one more ability.
 
-Each match is first to three goals, with a short timer and sudden death if time runs out tied. Players have physical collisions, brief protection after gaining possession, and swept ball contact so quick passes and shots do not skip through players. AI attackers offer width and depth, overlap, make near-post and far-post runs, cross to central runners, dribble into forward space, and use timed sprint bursts. Defenders keep compact cover, pressure the carrier, and shade passing lanes. Goalkeepers are solid: they react after a delay, judge where the shot is going, and dive once. Corners, pace, curl and quick passes beat them. They usually hold soft shots and push hard ones away. The wider goal frame scores as the ball crosses the line; celebrations pause the match before upgrade choices.
+Each match is first to three goals, with a short timer and sudden death if time runs out tied. Players have physical collisions, brief protection after gaining possession, and swept ball contact so quick passes and shots do not skip through players. AI attackers offer width and depth, overlap, make near-post and far-post runs, cross to central runners, dribble into forward space, and use timed sprint bursts. Defenders keep compact cover, pressure the carrier, and shade passing lanes. Goalkeepers are solid: they react after a delay, judge where the shot is going, and dive once. Corners, pace, curl and quick passes beat them. They usually hold soft shots and push hard ones away. While a keeper holds the ball in their box, opponents have to leave it and drop back, teammates make runs, and the pass cannot be cut out before it leaves the box. The wider goal frame scores as the ball crosses the line; celebrations pause the match before upgrade choices.
 
 ## Duels
 

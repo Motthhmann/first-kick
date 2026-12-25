@@ -655,7 +655,7 @@ fn draw_hud(game: &Game, w: f32) {
 
     // What the mouse does right now, instead of every control at once.
     let help = if game.ball.carrier == Some(game.selected) {
-        "LEFT CLICK: point at the goal to shoot, anywhere else to pass there     RIGHT CLICK: skill move"
+        "LEFT CLICK: point at the goal to shoot, anywhere else to pass there     HOLD SPACE: high pass     RIGHT CLICK: skill move"
     } else if teammate_has_ball(game) {
         "LEFT CLICK a spot to ask for the ball there     E: take over the player with the ball"
     } else {
@@ -741,15 +741,34 @@ fn draw_aim(game: &Game) {
     } else {
         r.pos - nrm(r.pos - from) * 34.0
     };
-    draw_path(from, end, kick.bow, 4.5, color);
+    if kick.aerial {
+        draw_high_path(from, kick.to, color);
+    } else {
+        draw_path(from, end, kick.bow, 4.5, color);
+    }
     let name = r.name.to_uppercase();
     if kick.through {
         let label = format!("{name} RUNS HERE");
         draw_label(&label, kick.to.x, kick.to.y - 28.0, 20.0, color);
     } else {
-        let label = format!("PASS TO {name}");
+        let label = format!(
+            "{} TO {name}",
+            if kick.aerial { "HIGH PASS" } else { "PASS" }
+        );
         draw_label(&label, r.pos.x, r.pos.y - 44.0, 20.0, color);
     }
+}
+
+// A high pass: the ball's arc through the air above its shadow on the ground.
+fn draw_high_path(from: Vec2, to: Vec2, color: Color) {
+    let rise = 30.0 + from.distance(to) * 0.12;
+    let at = |s: f32| from.lerp(to, s) - vec2(0.0, (s * std::f32::consts::PI).sin() * rise);
+    for step in 1..24 {
+        let (a, b) = (at(step as f32 / 24.0), at((step + 1) as f32 / 24.0));
+        draw_line(a.x, a.y, b.x, b.y, 5.0, color);
+    }
+    draw_dashes(from, to, Color::from_rgba(7, 22, 18, 150));
+    draw_circle_lines(to.x, to.y, 15.0, 3.0, color);
 }
 
 fn draw_dashes(from: Vec2, to: Vec2, color: Color) {
@@ -1162,10 +1181,9 @@ pub(super) fn draw_game(game: &Game) {
         draw_label(&game.possession_note, w * 0.5, 104.0, 26.0, color);
     }
     // A cross rises off its shadow and comes down again.
-    let height = game
-        .ball
-        .flying()
-        .map_or(0.0, |s| (s * std::f32::consts::PI).sin() * 38.0);
+    let height = game.ball.flying().map_or(0.0, |s| {
+        (s * std::f32::consts::PI).sin() * (30.0 + game.ball.flight * 0.12)
+    });
     if height > 0.0 {
         let shade = Color::from_rgba(7, 22, 18, 120);
         draw_ellipse(

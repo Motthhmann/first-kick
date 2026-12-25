@@ -313,8 +313,8 @@ const CARDS: &[Upgrade] = &[
     ability(
         3,
         "Knuckleball",
-        "Full-power shots swerve wildly in the air.",
-        "Nobody knows where they go. Not even you.",
+        "Full-power shots swing side to side but land where you aim. Keepers misread them and cannot hold them.",
+        "Full-power shots cannot be curled.",
         false,
         S::Shot,
         A::Knuckleball,

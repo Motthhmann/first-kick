@@ -1,8 +1,8 @@
 use super::*;
 use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, steer, update_ai};
 use crate::dribble;
-use crate::keeper::arm_reach;
-use crate::passing::{DRAG, home_in, intercept};
+use crate::keeper::{arm_reach, in_own_box};
+use crate::passing::{DRAG, LANDING_SPEED, home_in, intercept};
 use macroquad::rand::gen_range;
 
 // Close the match and return the phase that comes next: a better upgrade pick
@@ -148,7 +148,8 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, mut sprin
         game.players[selected].move_target = None;
     }
     let coming_to_me = game.ball.carrier.is_none() && game.ball.aim_target == Some(selected);
-    let steering = movement.length_squared() > 0.01 && game.auto_run != Some(movement);
+    let asked = coming_to_me && game.ball.called;
+    let steering = !asked && movement.length_squared() > 0.01 && game.auto_run != Some(movement);
     if steering {
         game.auto_run = None;
     }
@@ -277,12 +278,25 @@ fn move_ball(game: &mut Game, dt: f32) {
         }
     }
     if ball.wobble {
-        let swerve = (ball.age * 10.0 + ball.kick_pos.x).sin() * 2.4 + gen_range(-1.5, 1.5);
-        ball.vel = Vec2::from_angle(swerve * dt).rotate(ball.vel);
+        // Swings from side to side, less and less, and ends where it was aimed.
+        let to_aim = ball.aim - ball.pos;
+        let distance = to_aim.length();
+        if distance > 24.0 && ball.vel.dot(to_aim) > 0.0 {
+            let swing = 0.55 * (ball.age * 13.0 + ball.kick_pos.x).sin();
+            let heading = Vec2::from_angle(swing * (distance / 170.0).min(1.0));
+            ball.vel = heading.rotate(nrm(to_aim)) * ball.vel.length();
+        }
     }
     ball.pos += ball.vel * dt;
     let slowed = (1.0 - DRAG * dt).clamp(0.0, 1.0);
-    ball.vel *= slowed;
+    match ball.flying() {
+        Some(share) if share >= 1.0 => {
+            ball.flight = 0.0;
+            ball.vel *= LANDING_SPEED;
+        }
+        Some(_) => {}
+        None => ball.vel *= slowed,
+    }
     let bounce = if ball.banks { 1.0 } else { 0.72 };
     if ball.pos.y < 36. + BALL_R || ball.pos.y > H - 36. - BALL_R {
         ball.vel.y *= -bounce;
@@ -306,13 +320,22 @@ fn move_ball(game: &mut Game, dt: f32) {
 // touches and saves whenever a quick ball crosses a player.
 fn touch_players(game: &mut Game, previous: Vec2) {
     let mut contact: Option<(usize, f32, Vec2)> = None;
+    // A goal kick cannot be cut out before it leaves the box.
+    let kicker = game.ball.kicker.map(|k| &game.players[k]);
+    let kicked_by = kicker.map(|k| k.side);
+    let restart = !game.ball.is_shot
+        && kicker.is_some_and(|k| {
+            k.keeper && in_own_box(k.side, game.ball.kick_pos) && in_own_box(k.side, previous)
+        });
     for (i, p) in game.players.iter().enumerate() {
         // A kicker cannot touch the ball again until it has left their feet.
         if p.kick_timer > 0.0 || (p.stun_timer > 0.0 && !p.keeper) {
             continue;
         }
-        let over = game.ball.flying().is_some() && !p.keeper;
-        if over && game.ball.aim_target != Some(i) {
+        // A high pass is out of reach until it comes down. Keepers reach higher.
+        let low = if p.keeper { 0.75 } else { 0.90 };
+        let over = game.ball.flying().is_some_and(|share| share < low);
+        if over || (restart && Some(p.side) != kicked_by) {
             continue;
         }
         let extra = if p.keeper && game.ball.is_shot && !game.ball.keeper_checked {
@@ -325,7 +348,12 @@ fn touch_players(game: &mut Game, previous: Vec2) {
             continue;
         };
         let intended = game.ball.aim_target == Some(i);
+        // Whoever is closest wins a dropping ball.
+        let gap = |j: usize| game.players[j].pos.distance(point);
         let replace = contact.is_none_or(|(prior, prior_t, _)| {
+            if game.ball.flight > 0.0 {
+                return gap(i) < gap(prior);
+            }
             t < prior_t - 0.025 || (intended && game.ball.aim_target != Some(prior))
         });
         if replace {
@@ -512,7 +540,10 @@ mod tests {
         game.selected = 1;
         let point = vec2(760.0, 220.0);
         game.players[1].move_target = Some(point);
-        game.call = Some(Call { point, life: 2.0 });
+        game.call = Some(Call {
+            point,
+            life: CALL_LIFE,
+        });
         for _ in 0..250 {
             if game.ball.carrier != Some(1) {
                 run(&mut game, Vec2::ZERO, 1);
@@ -537,13 +568,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cross_goes_over_a_defender_who_would_block_a_ground_pass() {
-        // The same ball, from the wing and from midfield, with a defender on the line.
-        for (from, arrives) in [(vec2(1060.0, 130.0), true), (vec2(620.0, 130.0), false)] {
+    fn a_high_pass_goes_over_a_defender_who_blocks_a_ground_pass() {
+        // The same ball, high and along the ground, with a defender on the line.
+        for (from, arrives) in [(vec2(620.0, 130.0), true), (vec2(620.0, 130.0), false)] {
             let mut game = striker_at(from + vec2(0.0, 270.0));
             game.selected = 2;
             game.players[2].pos = from;
             game.players[2].stats.pass = 8.0;
+            game.lofted = arrives;
             game.players[8].pos = from + vec2(0.0, 110.0);
             game.ball.carrier = Some(2);
             let to = game.players[0].pos;
