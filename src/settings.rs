@@ -1,0 +1,137 @@
+//! Options, and the small file that keeps them and your line-up between sessions.
+use super::*;
+use crate::squad::Loadout;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Settings {
+    pub(super) fullscreen: bool,
+    /// Positions in the lists below.
+    pub(super) speed: usize,
+    pub(super) length: usize,
+    pub(super) goals: usize,
+    /// What players shout during a match.
+    pub(super) shouts: bool,
+    /// The line at the bottom that says what the mouse does.
+    pub(super) hints: bool,
+    pub(super) switch_to_cursor: bool,
+}
+
+pub(super) const SPEEDS: [(&str, f32); 3] = [("Slow", 0.54), ("Normal", 0.66), ("Fast", 0.80)];
+pub(super) const LENGTHS: [(&str, f32); 3] = [("2 min", 120.0), ("3 min", 180.0), ("5 min", 300.0)];
+/// Reaching this many goals ends a match early.
+pub(super) const GOALS: [(&str, u8); 3] = [("3 goals", 3), ("5 goals", 5), ("Clock only", u8::MAX)];
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            fullscreen: false,
+            speed: 1,
+            length: 1,
+            goals: 0,
+            shouts: true,
+            hints: true,
+            switch_to_cursor: false,
+        }
+    }
+}
+
+impl Settings {
+    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 3] {
+        [
+            ("speed", &mut self.speed, SPEEDS.len()),
+            ("length", &mut self.length, LENGTHS.len()),
+            ("goals", &mut self.goals, GOALS.len()),
+        ]
+    }
+
+    fn flags(&mut self) -> [(&'static str, &mut bool); 4] {
+        [
+            ("fullscreen", &mut self.fullscreen),
+            ("shouts", &mut self.shouts),
+            ("hints", &mut self.hints),
+            ("switch_to_cursor", &mut self.switch_to_cursor),
+        ]
+    }
+
+    pub(super) fn tempo(&self) -> f32 {
+        SPEEDS[self.speed].1
+    }
+}
+
+fn to_text(settings: &Settings, loadout: &Loadout) -> String {
+    let mut out = String::new();
+    let mut settings = *settings;
+    for (key, value, _) in settings.numbers() {
+        out += &format!("{key}={value}\n");
+    }
+    for (key, value) in settings.flags() {
+        out += &format!("{key}={value}\n");
+    }
+    out + &loadout.to_lines()
+}
+
+// Lines that make no sense keep their default.
+fn from_text(text: &str, mut loadout: Loadout) -> (Settings, Loadout) {
+    let mut settings = Settings::default();
+    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        for (name, slot, count) in settings.numbers() {
+            if name == key {
+                *slot = value.parse().ok().filter(|v| *v < count).unwrap_or(*slot);
+            }
+        }
+        for (name, slot) in settings.flags() {
+            if name == key {
+                *slot = value.parse().unwrap_or(*slot);
+            }
+        }
+        loadout.read_line(key, value);
+    }
+    (settings, loadout)
+}
+
+fn file() -> Option<PathBuf> {
+    let home = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
+    Some(PathBuf::from(home).join("First Kick").join("save.txt"))
+}
+
+pub(super) fn load() -> (Settings, Loadout) {
+    let text = file().and_then(|path| std::fs::read_to_string(path).ok());
+    from_text(&text.unwrap_or_default(), Loadout::with_new_names())
+}
+
+/// A failed write is reported but never stops the game.
+pub(super) fn save(settings: &Settings, loadout: &Loadout) {
+    let Some(path) = file() else {
+        return;
+    };
+    let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let text = to_text(settings, loadout);
+    if let Err(error) = folder.and_then(|_| std::fs::write(&path, text)) {
+        eprintln!("could not write {}: {error}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_saving_and_a_damaged_file_gives_the_defaults() {
+        let settings = Settings {
+            fullscreen: true,
+            speed: 2,
+            length: 0,
+            goals: 2,
+            shouts: false,
+            hints: false,
+            switch_to_cursor: true,
+        };
+        let loadout = Loadout::with_new_names();
+        let text = to_text(&settings, &loadout);
+        assert_eq!(from_text(&text, Loadout::default()), (settings, loadout));
+        let broken = "speed=77\nlength=-1\nshouts=perhaps\n===\n\u{0}\nfullscreen";
+        let (read, _) = from_text(broken, Loadout::default());
+        assert_eq!(read, Settings::default());
+    }
+}

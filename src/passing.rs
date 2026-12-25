@@ -134,8 +134,9 @@ pub(super) fn pass_safety(
 
 /// Speed of a high pass. It keeps this until it lands, so it beats any ground pass.
 pub(super) fn aerial_speed(p: &Player, distance: f32) -> f32 {
+    let airmail = if p.has(Ability::Airmail) { 1.35 } else { 1.0 };
     // Short ones still need a moment in the air.
-    (560.0 + p.stats.pass * 45.0).min(distance / 0.35)
+    ((560.0 + p.stats.pass * 45.0) * airmail).min(distance / 0.35 * airmail)
 }
 
 /// 0 to 1: how likely the receiver is to be first where a high pass lands.
@@ -165,6 +166,11 @@ pub(super) fn home_in(game: &mut Game, dt: f32) {
         return;
     };
     let skill = &game.players[kicker].stats;
+    let pull = if game.players[kicker].has(Ability::OnAString) {
+        2.0
+    } else {
+        1.0
+    };
     let (to_target, rate) = if ball.is_shot {
         let side = ball.last_side.sign();
         let ahead = W * 0.5 + side * (W * 0.5 - 32.0) - ball.pos.x;
@@ -183,12 +189,12 @@ pub(super) fn home_in(game: &mut Game, dt: f32) {
         let range = if ball.through {
             30.0 + 7.0 * skill.pass
         } else {
-            60.0 + 16.0 * skill.pass
+            60.0 + 16.0 * skill.pass * pull
         };
         if gap > range {
             return;
         }
-        (r.pos - ball.pos, 0.30 * skill.pass)
+        (r.pos - ball.pos, 0.30 * skill.pass * pull)
     } else {
         return;
     };

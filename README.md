@@ -1,6 +1,6 @@
-# Five-a-side Roguelite prototype
+# First Kick
 
-Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.7.2.0`.
+A five-a-side soccer roguelite in Rust and Macroquad. The current version is `five_a_side_roguelite_1.8.0.0`.
 
 ## Run
 
@@ -22,6 +22,17 @@ The release build is at `target/release/five_a_side_roguelite.exe`. If `.cargo/c
 The match always plays on the same 1280x800 pitch. Resizing the window scales the whole picture, so speeds and aiming never change. Minimising the window holds the match.
 
 Run the tests with `cargo test`.
+
+## Menus
+
+- **Main menu**: Play (or Continue run), New run, Settings, Help, Credits with the licences, Quit. A computer match plays behind it.
+- **Team sheet**, before every match: drag players to swap places, choose a formation, look at stats, and see who is next. Archetypes can be changed until the first match of a run starts.
+- **Pause** (`P` or `Esc`): the ratings and stats so far, Settings, Help, Main menu (the run is kept until the game closes) and End this run.
+- **Full time**: both teams' stats and ratings and the player of the match. After the last match of a run, everyone's stats for the whole run.
+
+Everything works with the mouse. Arrow keys or Tab move through buttons and Enter presses them.
+
+Settings and the line-up are saved in `%APPDATA%\First Kick\save.txt`. Delete that file to start fresh. A run itself is not saved.
 
 ## Controls
 
@@ -46,15 +57,26 @@ You only ever control the player with the yellow ring. The bar at the bottom of 
 - **Hold right click, then let go** to slide. A longer hold slides further and pushes the pressure bar up more.
 - **E** switches player, **V** changes whether that means nearest the ball or the cursor.
 
-**Always**: **WASD** moves, **Shift** sprints, **Z/X** change formation, **P** pauses, **F3** shows statistics. Hover over any player to see their abilities, opponents included.
+**Always**: **WASD** moves, **Shift** sprints, **Z/X** change formation, **P** or **Esc** pauses, **F3** shows statistics. Hover over any player to see their abilities, opponents included.
 
 After your own goal, pick a player and then an upgrade card. Conceding gives no card.
 
 ## A run
 
-A run is six matches and ends with the first defeat. Upgrades carry over. Winning a match gives a pick with better odds, and then the next opponent is a little stronger and has one more ability.
+A run is six matches and ends with the first defeat. Upgrades carry over. Winning a match gives a pick with better odds.
 
-Each match is first to three goals, with a short timer and sudden death if time runs out tied. Players have physical collisions, brief protection after gaining possession, and swept ball contact so quick passes and shots do not skip through players. AI attackers offer width and depth, overlap, make near-post and far-post runs, cross to central runners, dribble into forward space, and use timed sprint bursts. Defenders keep compact cover, pressure the carrier, and shade passing lanes. Goalkeepers are solid: they react after a delay, judge where the shot is going, and dive once. Corners, pace, curl and quick passes beat them. They usually hold soft shots and push hard ones away. While a keeper holds the ball in their box, opponents have to leave it and drop back, teammates make runs, and the pass cannot be cut out before it leaves the box. The wider goal frame scores as the ball crosses the line; celebrations pause the match before upgrade choices.
+The pub side always comes first and the champions last; the other four teams come in any order. Every match the opponent is a little stronger and smarter and brings one more of its abilities.
+
+| Team | Look | Plays |
+|---|---|---|
+| The Dog & Duck | Flat caps | Slow, strong, deep |
+| Fringe Benefits | Emo | Dribbles, leaves decoys, easy to outmuscle |
+| Swole United | Jocks with arms to show | Wins duels, poor passing |
+| Net Profit | Accountants | Quick passing that bends round you |
+| Studio Five-a-Side | Disco | Never stops running, keeper joins in |
+| Crown Court | Champions | Good at everything |
+
+Each match is first to three goals, with a three-minute clock and sudden death if time runs out tied. Both can be changed in Settings. Players have physical collisions, brief protection after gaining possession, and swept ball contact so quick passes and shots do not skip through players. AI attackers offer width and depth, overlap, make near-post and far-post runs, cross to central runners, dribble into forward space, and use timed sprint bursts. Defenders keep compact cover, pressure the carrier, and shade passing lanes. Goalkeepers are solid: they react after a delay, judge where the shot is going, and dive once. Corners, pace, curl and quick passes beat them. They usually hold soft shots and push hard ones away. While a keeper holds the ball in their box, opponents have to leave it and drop back, teammates make runs, and the pass cannot be cut out before it leaves the box. The wider goal frame scores as the ball crosses the line; celebrations pause the match before upgrade choices.
 
 ## Duels
 
@@ -64,6 +86,23 @@ Defenders close to the ball carrier fill the pressure bar above the carrier. Whe
 
 `Skill` in `src/ai.rs` holds two numbers from 0 to 1 per team: `attack` (decision speed, passing and shooting errors) and `defence` (reaction time, how early passes are read, how tightly players mark and press, tackling). `Skill::opponents` raises both over a run, and is the place to add difficulty settings.
 
+## Archetypes, formations and items
+
+An archetype sets a player's stats and which cards they are dealt most: about two in three cards match it. Any archetype can play in any place.
+
+- **Striker**: Shot and Composure
+- **Playmaker**: Pass and Vision
+- **Winger**: Speed, Dribble and Stamina
+- **Anchor**: Tackle and Physique
+
+Formations are Balanced, Wide, High, Box and Deep.
+
+`src/squad.rs` has one list for each: `ARCHETYPES`, `FORMATIONS` and `ITEMS`. A new line in a list shows up in the menus by itself; a new archetype also needs a `PlayerRole` in `src/main.rs` and a colour in `src/render.rs`. `ITEMS` is empty for now. The two item slots on the team sheet start working as soon as it has an entry.
+
+## Match stats and ratings
+
+Every player's goals, assists, shots, passes, high passes, key passes, tackles, interceptions, dribbles and saves are counted. The rating out of 10 starts at 6.0 and moves with those numbers; the weights are in `Record::rating` in `src/record.rs`.
+
 ## Diagnostics
 
 Every finished match adds a line to `diagnostics-VERSION.csv` in the folder the game was started from. To measure computer-against-computer matches without opening a window:
@@ -72,7 +111,7 @@ Every finished match adds a line to `diagnostics-VERSION.csv` in the folder the 
 cargo run --release -- --diagnose 100
 ```
 
-This prints averages per match and adds one line per match to the same file. Match 1 always uses the same random numbers, and so on, so two versions of the game can be compared fairly. The numbers that decide where computer players go are in `Weights` in `src/ai.rs`, one set per team.
+The six teams take turns at their first-match strength. This prints averages per match and adds one line per match to the same file. Match 1 always uses the same random numbers, and so on, so two versions of the game can be compared fairly. The numbers that decide where computer players go are in `Weights` in `src/ai.rs`, one set per team.
 
 - `central_goals`, `central_shots`: taken in line with the penalty box rather than from out wide.
 - `crosses`: passes from a wide attacking position to a teammate in front of goal.
@@ -96,7 +135,7 @@ Cards have a quality. After a goal the odds are 60% quality 1, 30% quality 2 and
 - **Quality 4**: the evolved form of a quality 3 ability. Complete the feat named on the card and it is always offered in that player's next hand until taken.
 - **Quality 5**: reserved for secret upgrades. Not in the game yet.
 
-The cards are listed in `src/upgrades.rs`; what the abilities do is in `src/abilities.rs`.
+About two in three cards match the player's archetype. The cards are listed in `src/upgrades.rs`; what the abilities do is in `src/abilities.rs`.
 
 ## Version numbers
 
@@ -104,7 +143,16 @@ The display label uses four numeric components: `five_a_side_roguelite_1.MAJOR.M
 
 ## Source layout
 
-- `src/main.rs` holds shared game data and the application loop.
+- `src/main.rs` holds shared game data.
+- `src/app.rs` runs the main loop and decides which screen is open.
+- `src/ui.rs` holds colours, text, buttons and other parts the screens share.
+- `src/menu.rs` draws the main menu, settings, help, credits and the pause menu.
+- `src/team_sheet.rs` draws the screen before a match.
+- `src/results.rs` draws goals, upgrade picks, full time and the run summary.
+- `src/squad.rs` lists archetypes, formations and items, and holds your line-up.
+- `src/teams.rs` holds the six opponents.
+- `src/record.rs` counts what players do and rates it.
+- `src/settings.rs` holds the options and the save file.
 - `src/ai.rs` handles player movement, roles, defensive cover, dribbling and shooting decisions.
 - `src/passing.rs` works out ball flight, interceptions and where to pass.
 - `src/keeper.rs` moves goalkeepers and decides what happens when they touch the ball.
@@ -114,7 +162,8 @@ The display label uses four numeric components: `five_a_side_roguelite_1.MAJOR.M
 - `src/diagnostics.rs` collects match statistics.
 - `src/controls.rs` handles mouse and keyboard input.
 - `src/gameplay.rs` updates the match, ball, contacts, and goal celebrations.
-- `src/render.rs` draws the pitch, players, HUD, effects, and upgrade screens.
-- `src/upgrades.rs` defines the upgrade cards, their odds, and the next opponent of a run.
-- `assets/` holds the Barlow font, used under the SIL Open Font License in `OFL.txt`.
+- `src/render.rs` draws the pitch, players, HUD and effects.
+- `src/upgrades.rs` defines the upgrade cards and their odds, and moves a run on to the next match.
+- `assets/` holds the Barlow font (SIL Open Font License, `OFL.txt`), the licences of the libraries (`LIBRARIES.txt`) and the team looks.
+- `assets/kits/` holds the [Sculta](https://github.com/wrong-nebula/sculta) models of the team looks. After changing one, `bash assets/kits/make.sh` renders the sprite sheets again.
 - `src/version.rs` holds the visible four-part game version.

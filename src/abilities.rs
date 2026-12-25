@@ -13,6 +13,9 @@ pub(super) enum Ability {
     FirstTime,
     BigPunch,
     Quarterback,
+    Airmail,
+    OnAString,
+    Interceptor,
     // Quality 3
     Knuckleball,
     Phantom,
@@ -86,7 +89,7 @@ pub(super) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
         let (name, pos) = (p.name, p.pos);
         let gold = Color::from_rgba(255, 214, 102, 255);
         game.specialty_phrase("READY TO EVOLVE!", Some(i), pos, gold);
-        game.toast(&format!("Give {name} your next upgrade to evolve it."));
+        game.toast(&format!("Give {name} your next upgrade to evolve it"));
     }
 }
 

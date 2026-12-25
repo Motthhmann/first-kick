@@ -183,11 +183,11 @@ fn carry(game: &mut Game, idx: usize, dt: f32) {
     if game.hold_time < 0.9 || (crowded && !must_release) {
         return;
     }
-    if let Some(plan) = plan_pass(game, idx, must_release) {
-        if plan.score > 0.30 || must_release {
-            game.kick(idx, Kick::pass(&plan));
-            game.phrase("PLAYING OUT!", Some(idx), game.players[idx].pos, WHITE);
-        }
+    if let Some(plan) = plan_pass(game, idx, must_release)
+        && (plan.score > 0.30 || must_release)
+    {
+        game.kick(idx, Kick::pass(&plan));
+        game.phrase("PLAYING OUT!", Some(idx), game.players[idx].pos, WHITE);
     }
 }
 
@@ -229,6 +229,10 @@ pub(super) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
             let team = &mut game.stats.teams[side.idx()];
             team.saves += 1;
             game.stats.teams[side.other().idx()].on_target += 1;
+            game.players[idx].record.saves += 1;
+            if let Some(shooter) = game.ball.kicker {
+                game.players[shooter].record.on_target += 1;
+            }
         }
         game.players[idx].flash_timer = 0.30;
         game.players[idx].hit_scale = if diving { 0.46 } else { 0.32 };
@@ -238,9 +242,10 @@ pub(super) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
     game.fake_ball = None;
     if gen_range(0.0, 1.0) < hold.clamp(0.0, 1.0) {
         game.stats.teams[side.idx()].held += was_shot as u32;
+        game.players[idx].record.held += was_shot as u32;
         game.set_possession(idx);
         if was_shot {
-            game.toast("The keeper holds it!");
+            game.toast("The keeper holds it");
         }
         return true;
     }

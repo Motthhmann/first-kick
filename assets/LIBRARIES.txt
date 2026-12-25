@@ -1,0 +1,35 @@
+First Kick is built on open source libraries. They are used under the MIT licence printed below, except foldhash, which is used under the zlib licence.
+
+adler2 - Copyright (C) Jonas Schievink
+allocator-api2 - Copyright the allocator-api2 authors
+bitflags - Copyright (c) 2014 The Rust Project Developers
+bytemuck - Copyright (c) 2019 Daniel "Lokathor" Gee
+byteorder - Copyright (c) 2015 Andrew Gallant
+cfg-if - Copyright (c) 2014 Alex Crichton
+color_quant - Copyright (c) 2016 PistonDevelopers
+core_maths - Copyright (c) 2024 Robert Bastian
+crc32fast - Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
+equivalent - Copyright (c) 2016-2023 the equivalent authors
+fdeflate - Copyright the image-rs developers
+flate2 - Copyright (c) 2014-2026 Alex Crichton
+foldhash - Copyright (c) 2024 Orson Peters
+fontdue - Copyright (c) 2019 Joe C (mooman219)
+glam - Copyright 2020 Cameron Hart
+hashbrown - Copyright (c) 2016 Amanieu d'Antras
+image - Copyright the image-rs developers
+libm - Copyright (c) 2018 Jorge Aparicio
+macroquad, macroquad_macro, miniquad, quad-rand - Copyright the macroquad and miniquad authors
+miniz_oxide - Copyright (c) 2017 Frommi, Copyright (c) 2017-2024 oyvindln, Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+num-traits - Copyright (c) 2014 The Rust Project Developers
+png - Copyright (c) 2015 nwin
+simd-adler32 - Copyright (c) 2021 Marvin Countryman
+ttf-parser - Copyright (c) 2018 Yevhenii Reizner
+winapi - Copyright (c) 2015-2018 The winapi-rs Developers
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

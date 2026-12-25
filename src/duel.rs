@@ -85,6 +85,8 @@ pub(super) fn update_pressure(game: &mut Game, dt: f32) {
 
 fn win_ball(game: &mut Game, winner: usize, loser: usize) {
     let spot = game.players[loser].pos;
+    game.players[winner].record.tackles += 1;
+    game.players[loser].record.lost += 1;
     on_duel(game, winner, loser);
     game.set_possession(winner);
     let victim = &mut game.players[loser];

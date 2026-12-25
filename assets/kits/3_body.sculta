@@ -1,0 +1,4 @@
+body = sphere(1.0, segs=64) | mat("red", color=(0.76,0.11,0.13), roughness=0.7)
+def side(x) = sphere(1.008, segs=64) | intersect(box(0.13,3,3,at=(x,0,0)))
+a = side(-0.70) | mat("w1", color=(0.95,0.94,0.90), roughness=0.7)
+b = side(0.70) | mat("w2", color=(0.95,0.94,0.90), roughness=0.7)

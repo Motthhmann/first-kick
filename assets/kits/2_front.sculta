@@ -1,0 +1,8 @@
+def strand(x0,z0,x1,z1,x2,z2,w) = sweep(ellipse2d(w,0.10), bezier([(x0,-0.45,z0),(x1,-1.18,z1),(x2,-1.12,z2)], segs=16), scales=[0.6,1.0,0.8,0.0], cap="round")
+_c = sphere(1.09, segs=48) | cut(box(4,4,4,at=(0,0,-1.45)))
+cap = _c | mat("hair", color=(0.12,0.10,0.16), roughness=0.4)
+s0 = strand(0.60,0.98,-0.55,1.12,-1.10,-0.02,0.34) | mat("a", color=(0.16,0.14,0.21), roughness=0.35)
+s1 = strand(0.60,0.98,-0.30,0.92,-0.80,-0.30,0.32) | mat("b", color=(0.12,0.10,0.16), roughness=0.35)
+s2 = strand(0.58,0.95,-0.08,0.78,-0.42,-0.26,0.27) | mat("c", color=(0.74,0.10,0.24), roughness=0.4)
+s3 = strand(0.55,0.92,0.12,0.72,-0.12,0.06,0.24) | mat("d", color=(0.15,0.13,0.20), roughness=0.35)
+t1 = strand(0.45,0.98,0.80,0.92,0.94,0.24,0.24) | mat("e", color=(0.14,0.12,0.18), roughness=0.35)

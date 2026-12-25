@@ -5,17 +5,13 @@ use crate::keeper::{arm_reach, in_own_box};
 use crate::passing::{DRAG, LANDING_SPEED, home_in, intercept};
 use macroquad::rand::gen_range;
 
-// Close the match and return the phase that comes next: a better upgrade pick
-// after a win, or the end of the run.
+// Close the match and return the phase that comes next.
 fn finish_match(game: &mut Game, winner: Side) -> Phase {
     game.finished = Some(game.stats);
     game.winner = Some(winner);
-    if winner == Side::Home && game.stage < RUN_LENGTH {
-        game.win_pick = true;
-        Phase::ChoosePlayer
-    } else {
-        Phase::Finished
-    }
+    game.win_pick = winner == Side::Home && game.stage < RUN_LENGTH;
+    record::close_match(game);
+    Phase::FullTime
 }
 
 fn score_goal(game: &mut Game, side: Side) {
@@ -25,6 +21,7 @@ fn score_goal(game: &mut Game, side: Side) {
     team.goals += 1;
     team.central_goals += (!own_goal && diagnostics::is_central(game.ball.kick_pos)) as u32;
     team.on_target += (!own_goal && game.ball.is_shot) as u32;
+    credit_goal(game, side, own_goal);
     if let Some(kicker) = game.ball.kicker.filter(|_| !own_goal) {
         if game.ball.wobble {
             abilities::add_feat(game, kicker, Ability::Knuckleball);
@@ -37,6 +34,8 @@ fn score_goal(game: &mut Game, side: Side) {
     game.ball.carrier = None;
     game.ball.vel = Vec2::ZERO;
     game.aim = false;
+    game.popups.clear();
+    game.possession_note_timer = 0.0;
     let words = ["GOOOAL!", "TOP CORNER!", "GET IN!", "ABSOLUTE SCENES!"];
     game.phrase(
         words[gen_range(0, words.len())],
@@ -45,7 +44,7 @@ fn score_goal(game: &mut Game, side: Side) {
         Color::from_rgba(255, 238, 154, 255),
     );
     game.spark_burst(game.ball.pos, Color::from_rgba(255, 229, 111, 255), 28);
-    if game.score[side.idx()] >= 3 || game.overtime {
+    if game.score[side.idx()] >= settings::GOALS[game.settings.goals].1 || game.overtime {
         game.next_phase = finish_match(game, side);
     } else if side == Side::Home {
         game.next_phase = Phase::ChoosePlayer;
@@ -78,13 +77,38 @@ fn score_goal(game: &mut Game, side: Side) {
     }
 }
 
+// Put a goal down to its scorer, whoever set it up, and the keeper it went past.
+fn credit_goal(game: &mut Game, side: Side, own_goal: bool) {
+    let keeper = if side == Side::Home { 9 } else { 4 };
+    game.players[keeper].record.conceded += 1;
+    game.last_goal = None;
+    let Some(kicker) = game.ball.kicker else {
+        return;
+    };
+    let scorer = &mut game.players[kicker].record;
+    if own_goal {
+        scorer.own_goals += 1;
+        return;
+    }
+    scorer.goals += 1;
+    scorer.on_target += 1;
+    // A pass that rolled in was never counted as a shot.
+    scorer.shots = scorer.shots.max(scorer.on_target);
+    let setup = game.last_pass.as_ref().filter(|p| p.to == kicker);
+    let assist = setup.map(|p| p.from);
+    if let Some(from) = assist {
+        game.players[from].record.assists += 1;
+    }
+    game.last_goal = Some((kicker, assist));
+}
+
 fn update_effects(game: &mut Game, dt: f32) {
     for popup in &mut game.popups {
-        if let Some(i) = popup.player {
-            if let Some(p) = game.players.get(i) {
-                let lane = (i % 4) as f32 - 1.5;
-                popup.pos = p.pos + vec2(lane * 10.0, -52.0 - (i % 3) as f32 * 4.0);
-            }
+        if let Some(i) = popup.player
+            && let Some(p) = game.players.get(i)
+        {
+            let lane = (i % 4) as f32 - 1.5;
+            popup.pos = p.pos + vec2(lane * 10.0, -52.0 - (i % 3) as f32 * 4.0);
         }
         if popup.delay > 0.0 {
             popup.delay = (popup.delay - dt).max(0.0);
@@ -216,7 +240,7 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
     if game.time_left <= 0. && !game.overtime {
         if game.score[0] == game.score[1] {
             game.overtime = true;
-            game.toast("Sudden death! Next goal wins.");
+            game.toast("Level at full time: next goal wins");
         } else {
             let winner = if game.score[0] > game.score[1] {
                 Side::Home
@@ -343,6 +367,9 @@ fn touch_players(game: &mut Game, previous: Vec2) {
         } else {
             p.control.min(5.0)
         };
+        let reads_it =
+            p.has(Ability::Interceptor) && !game.ball.is_shot && game.ball.last_side != p.side;
+        let extra = extra + if reads_it { 14.0 } else { 0.0 };
         let reach = PLAYER_R + BALL_R + 2.0 + extra;
         let Some((t, point)) = swept_circle_contact(previous, game.ball.pos, p.pos, reach) else {
             continue;
@@ -631,22 +658,60 @@ mod tests {
     }
 
     #[test]
-    fn a_win_continues_the_run_and_a_loss_ends_it() {
-        for (side, last, next) in [
-            (Side::Home, false, Phase::ChoosePlayer),
-            (Side::Home, true, Phase::Finished),
-            (Side::Away, false, Phase::Finished),
+    fn a_match_ends_at_full_time_and_counts_toward_the_run() {
+        for (side, stage, pick) in [
+            (Side::Home, 1, true),
+            (Side::Home, RUN_LENGTH, false),
+            (Side::Away, 1, false),
         ] {
             let mut game = striker_at(vec2(640.0, 400.0));
             game.score = [2, 2];
-            if last {
-                game.stage = RUN_LENGTH;
-            }
+            game.stage = stage;
             score_goal(&mut game, side);
             run(&mut game, Vec2::ZERO, 400);
-            assert!(game.phase == next && game.finished.is_some());
-            assert_eq!(game.win_pick, next == Phase::ChoosePlayer);
+            assert!(game.phase == Phase::FullTime && game.finished.is_some());
+            // Only a win with matches left leads to another card.
+            assert_eq!(game.win_pick, pick);
+            assert_eq!(game.results.len(), 1);
+            let won = (side == Side::Home) as u32;
+            assert!(
+                game.players[..5]
+                    .iter()
+                    .all(|p| p.run.matches == 1 && p.run.wins == won)
+            );
         }
+    }
+
+    #[test]
+    fn goals_and_assists_go_to_the_players_who_made_them() {
+        let mut game = striker_at(vec2(1000.0, 400.0));
+        game.players[9].pos = vec2(1200.0, 200.0);
+        game.players[1].pos = vec2(800.0, 300.0);
+        // The playmaker finds the striker, who scores.
+        game.ball.carrier = Some(1);
+        game.kick(
+            1,
+            Kick {
+                shot: false,
+                receiver: Some(0),
+                ..Kick::shot(vec2(1000.0, 400.0), 500.0)
+            },
+        );
+        game.set_possession(0);
+        shoot(&mut game, vec2(1.0, 0.0));
+        game.ball.pos = vec2(1190.0, 400.0);
+        run(&mut game, Vec2::ZERO, 20);
+        assert_eq!(game.score, [1, 0]);
+        let (scorer, maker) = (game.players[0].record, game.players[1].record);
+        assert!(scorer.goals == 1 && scorer.shots == 1 && scorer.on_target == 1);
+        assert!(maker.assists == 1 && maker.key_passes == 1 && maker.passes_done == 1);
+        assert_eq!(game.players[9].record.conceded, 1);
+        assert_eq!(game.last_goal, Some((0, Some(1))));
+        // An own goal is nobody's goal.
+        game.ball.kicker = Some(3);
+        game.ball.last_side = Side::Home;
+        score_goal(&mut game, Side::Away);
+        assert!(game.players[3].record.own_goals == 1 && game.last_goal.is_none());
     }
 
     #[test]

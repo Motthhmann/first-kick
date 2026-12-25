@@ -185,13 +185,17 @@ pub(super) fn save(source: &str, matches: &[MatchStats]) {
     }
 }
 
-/// Plays one computer-against-computer match with no upgrades and no window.
+/// Plays one computer-against-computer match with no upgrades and no window. The six
+/// teams take turns, all at their first-match strength.
 pub(super) fn play_match(seed: u64) -> MatchStats {
     macroquad::rand::srand(seed);
-    finish_match(Game::new(), seed)
+    let mut game = Game::new();
+    game.fixtures[0] = seed as usize % RUN_LENGTH;
+    teams::line_up(&mut game);
+    finish_match(game, seed).stats
 }
 
-fn finish_match(mut game: Game, seed: u64) -> MatchStats {
+fn finish_match(mut game: Game, seed: u64) -> Game {
     game.autoplay = true;
     let first = if seed.is_multiple_of(2) {
         Side::Home
@@ -207,7 +211,7 @@ fn finish_match(mut game: Game, seed: u64) -> MatchStats {
         }
         gameplay::update_game(&mut game, Vec2::ZERO, false, 0.66 / 60.0);
     }
-    game.stats
+    game
 }
 
 pub(super) fn run(count: u64) {
@@ -240,6 +244,34 @@ mod tests {
     }
 
     #[test]
+    fn what_players_did_adds_up_to_what_their_team_did() {
+        for seed in 1..=6 {
+            macroquad::rand::srand(seed);
+            let game = finish_match(Game::new(), seed);
+            for side in 0..2 {
+                let (team, five) = (game.stats.teams[side], &game.players[side * 5..][..5]);
+                let sum = |value: fn(&record::Record) -> u32| -> u32 {
+                    five.iter().map(|p| value(&p.record)).sum()
+                };
+                assert_eq!(sum(|r| r.passes), team.passes);
+                assert_eq!(sum(|r| r.passes_done), team.passes_done);
+                assert_eq!(sum(|r| r.saves), team.saves);
+                assert_eq!(sum(|r| r.tackles), team.slides_won + team.pressure_wins);
+                let theirs = &game.players[5 - side * 5..][..5];
+                let gifts: u32 = theirs.iter().map(|p| p.record.own_goals).sum();
+                assert!(sum(|r| r.goals) + gifts <= team.goals);
+                let sane = |r: &record::Record| {
+                    r.passes_done <= r.passes
+                        && r.high_done <= r.high
+                        && r.goals <= r.on_target
+                        && r.on_target <= r.shots
+                };
+                assert!(five.iter().all(|p| sane(&p.record)));
+            }
+        }
+    }
+
+    #[test]
     fn every_ability_works_on_both_teams_at_once() {
         let mut passes = 0;
         for seed in 0..12 {
@@ -248,7 +280,7 @@ mod tests {
             for p in &mut game.players {
                 p.abilities = upgrades::all_abilities(p.keeper);
             }
-            let stats = finish_match(game, seed);
+            let stats = finish_match(game, seed).stats;
             assert!(stats.seconds.is_finite());
             passes += stats.teams[0].passes;
         }

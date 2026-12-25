@@ -1,0 +1,432 @@
+//! Colours, text and widgets shared by every screen. Widgets draw themselves and
+//! report clicks in one call, so each layout is written down once.
+use super::*;
+
+// One neutral ramp, three text colours and one accent: the yellow of a training bib,
+// which is also the ring round the player you control.
+pub(super) const BASE: Color = Color::from_hex(0x101413);
+pub(super) const PANEL: Color = Color::from_hex(0x181d1b);
+pub(super) const RAISED: Color = Color::from_hex(0x242b28);
+pub(super) const HOVER: Color = Color::from_hex(0x303935);
+pub(super) const TEXT: Color = Color::from_hex(0xeef1ea);
+pub(super) const SOFT: Color = Color::from_hex(0xb4bdb6);
+pub(super) const MUTED: Color = Color::from_hex(0x89938c);
+pub(super) const ACCENT: Color = Color::from_hex(0xf3d95a);
+pub(super) const INK: Color = Color::from_hex(0x171a10);
+pub(super) const GOOD: Color = Color::from_hex(0x5cc98f);
+pub(super) const BAD: Color = Color::from_hex(0xef7468);
+
+pub(super) const LINE: Color = Color::new(0.93, 0.95, 0.92, 0.10);
+
+/// Text sizes. Nothing on screen is smaller than `SMALL`.
+pub(super) const SMALL: f32 = 17.0;
+pub(super) const BODY: f32 = 20.0;
+pub(super) const LARGE: f32 = 26.0;
+pub(super) const TITLE: f32 = 40.0;
+
+pub(super) fn fade(color: Color, alpha: f32) -> Color {
+    Color {
+        a: color.a * alpha,
+        ..color
+    }
+}
+
+thread_local! {
+    static FONT: Font =
+        load_ttf_font_from_bytes(include_bytes!("../assets/Barlow-SemiBold.ttf")).unwrap();
+}
+
+// Glyph height in window pixels for a size on the pitch, so text stays sharp when
+// the picture is scaled. Quarter steps limit how many sizes are cached.
+fn glyph_pixels(size: f32) -> f32 {
+    let zoom = (fit_pitch(screen_width(), screen_height()).0 * 4.0).ceil() / 4.0;
+    (size * zoom).round().max(1.0)
+}
+
+pub(super) fn text_width(text: &str, size: f32) -> f32 {
+    let pixels = glyph_pixels(size);
+    FONT.with(|font| measure_text(text, Some(font), pixels as u16, size / pixels).width)
+}
+
+pub(super) fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    let pixels = glyph_pixels(size);
+    FONT.with(|font| {
+        draw_text_ex(
+            text,
+            x,
+            y,
+            TextParams {
+                font: Some(font),
+                font_size: pixels as u16,
+                font_scale: size / pixels,
+                color,
+                ..Default::default()
+            },
+        )
+    });
+}
+
+pub(super) fn draw_centered(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(text, x - text_width(text, size) * 0.5, y, size, color);
+}
+
+pub(super) fn draw_right(text: &str, right: f32, y: f32, size: f32, color: Color) {
+    draw_text(text, right - text_width(text, size), y, size, color);
+}
+
+// A label on a dark plate, readable on top of anything.
+pub(super) fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    let width = text_width(text, size) + 20.0;
+    let x = x.clamp(width * 0.5 + 4.0, W - width * 0.5 - 4.0);
+    let plate = Rect::new(x - width * 0.5, y - size, width, size * 1.4);
+    round_rect(plate, 6.0, fade(BASE, 0.93));
+    draw_centered(text, x, y, size, color);
+}
+
+pub(super) fn wrapped(text: &str, width: f32, size: f32) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let longer = if line.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if !line.is_empty() && text_width(&longer, size) > width {
+            out.push(std::mem::replace(&mut line, word.to_owned()));
+        } else {
+            line = longer;
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+/// Draws wrapped text from the first baseline `y` and returns the next free one.
+pub(super) fn paragraph(text: &str, x: f32, y: f32, width: f32, size: f32, color: Color) -> f32 {
+    let mut y = y;
+    for line in wrapped(text, width, size) {
+        draw_text(&line, x, y, size, color);
+        y += (size * 1.35).round();
+    }
+    y
+}
+
+// Points round a rectangle with rounded corners.
+fn outline(r: Rect, radius: f32) -> Vec<Vec2> {
+    const STEPS: usize = 6;
+    let radius = radius.min(r.w * 0.5).min(r.h * 0.5);
+    let centers = [
+        vec2(r.x + r.w - radius, r.y + r.h - radius),
+        vec2(r.x + radius, r.y + r.h - radius),
+        vec2(r.x + radius, r.y + radius),
+        vec2(r.x + r.w - radius, r.y + radius),
+    ];
+    let mut points = Vec::with_capacity(4 * (STEPS + 1));
+    for (corner, center) in centers.into_iter().enumerate() {
+        for step in 0..=STEPS {
+            let turn = corner as f32 + step as f32 / STEPS as f32;
+            let angle = turn * std::f32::consts::FRAC_PI_2;
+            points.push(center + Vec2::from_angle(angle) * radius);
+        }
+    }
+    points
+}
+
+fn vertex(p: Vec2, color: Color) -> Vertex {
+    Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, color)
+}
+
+pub(super) fn round_rect(r: Rect, radius: f32, color: Color) {
+    let points = outline(r, radius);
+    let count = points.len() as u16;
+    draw_mesh(&Mesh {
+        vertices: points.iter().map(|p| vertex(*p, color)).collect(),
+        indices: (1..count - 1).flat_map(|i| [0, i, i + 1]).collect(),
+        texture: None,
+    });
+}
+
+pub(super) fn round_line(r: Rect, radius: f32, width: f32, color: Color) {
+    let inner = Rect::new(
+        r.x + width,
+        r.y + width,
+        r.w - width * 2.0,
+        r.h - width * 2.0,
+    );
+    let (outer, inner) = (
+        outline(r, radius),
+        outline(inner, (radius - width).max(0.0)),
+    );
+    let count = outer.len() as u16;
+    let points = outer.iter().chain(&inner);
+    let indices = (0..count).flat_map(|i| {
+        let next = (i + 1) % count;
+        [i, next, count + i, next, count + next, count + i]
+    });
+    draw_mesh(&Mesh {
+        vertices: points.map(|p| vertex(*p, color)).collect(),
+        indices: indices.collect(),
+        texture: None,
+    });
+}
+
+pub(super) fn panel(r: Rect) {
+    round_rect(r, 14.0, PANEL);
+    round_line(r, 14.0, 1.0, LINE);
+}
+
+/// Fills the whole window, including the bars beside the pitch.
+pub(super) fn cover(color: Color) {
+    draw_rectangle(-W * 4.0, -H * 4.0, W * 9.0, H * 9.0, color);
+}
+
+pub(super) fn rule(x: f32, y: f32, width: f32) {
+    draw_rectangle(x, y, width, 1.0, LINE);
+}
+
+/// A key as it looks on a keyboard. Returns its width.
+pub(super) fn keycap(text: &str, x: f32, y: f32) -> f32 {
+    let width = (text_width(text, SMALL) + 16.0).max(28.0);
+    let cap = Rect::new(x, y, width, 28.0);
+    round_rect(Rect::new(x, y + 2.0, width, 28.0), 6.0, BASE);
+    round_rect(cap, 6.0, RAISED);
+    round_line(cap, 6.0, 1.0, fade(TEXT, 0.22));
+    draw_centered(text, x + width * 0.5, y + 20.0, SMALL, TEXT);
+    width
+}
+
+/// A thin bar for a value from 0 to 1.
+pub(super) fn meter(x: f32, y: f32, width: f32, value: f32, color: Color) {
+    round_rect(Rect::new(x, y, width, 6.0), 3.0, RAISED);
+    let filled = width * value.clamp(0.0, 1.0);
+    if filled > 1.0 {
+        round_rect(Rect::new(x, y, filled, 6.0), 3.0, color);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    /// The one action a screen is for.
+    Primary,
+    Plain,
+    /// The option in use.
+    Chosen,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Hit {
+    pub(super) hover: bool,
+    pub(super) focus: bool,
+    pub(super) clicked: bool,
+}
+
+/// Mouse and keyboard state for one frame of menus. Arrow keys and Tab walk through
+/// the widgets in the order they are drawn, and Enter presses the focused one.
+#[derive(Default)]
+pub(super) struct Ui {
+    pub(super) mouse: Vec2,
+    pub(super) wheel: f32,
+    pub(super) pressed: bool,
+    pub(super) down: bool,
+    pub(super) released: bool,
+    pub(super) enter: bool,
+    pub(super) step: i32,
+    /// Seconds since this screen opened.
+    pub(super) age: f32,
+    focus: Option<usize>,
+    count: usize,
+    last_mouse: Vec2,
+}
+
+impl Ui {
+    /// Reads the devices. Call once per frame, before any widget.
+    pub(super) fn read_input(&mut self) {
+        self.mouse = cursor_on_pitch();
+        self.wheel = mouse_wheel().1.signum() * (mouse_wheel().1 != 0.0) as i32 as f32;
+        self.pressed = is_mouse_button_pressed(MouseButton::Left);
+        self.down = is_mouse_button_down(MouseButton::Left);
+        self.released = is_mouse_button_released(MouseButton::Left);
+        self.enter = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter);
+        let back = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+        let tab = is_key_pressed(KeyCode::Tab) as i32;
+        let next = is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::Right);
+        let previous = is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::Left);
+        self.step = next as i32 - previous as i32 + if back { -tab } else { tab };
+        self.age += get_frame_time();
+    }
+
+    /// Moves the keyboard focus over the widgets counted in the last frame.
+    pub(super) fn begin(&mut self) {
+        let count = std::mem::take(&mut self.count);
+        if self.mouse.distance(self.last_mouse) > 2.0 || self.pressed {
+            self.focus = None;
+            self.last_mouse = self.mouse;
+        }
+        if self.step != 0 && count > 0 {
+            let last = count as i32 - 1;
+            self.focus = Some(match self.focus {
+                Some(f) => (f as i32 + self.step).rem_euclid(count as i32),
+                None if self.step > 0 => 0,
+                None => last,
+            } as usize);
+        }
+    }
+
+    /// Call when another screen opens.
+    pub(super) fn reset(&mut self) {
+        self.age = 0.0;
+        self.focus = None;
+        self.count = 0;
+        self.pressed = false;
+        self.enter = false;
+    }
+
+    /// Any area that can be pressed.
+    pub(super) fn hit(&mut self, area: Rect) -> Hit {
+        let focus = self.focus == Some(self.count);
+        self.count += 1;
+        let hover = area.contains(self.mouse);
+        Hit {
+            hover,
+            focus,
+            clicked: (hover && self.pressed) || (focus && self.enter),
+        }
+    }
+
+    pub(super) fn button(&mut self, area: Rect, label: &str, look: Look) -> bool {
+        if look == Look::Disabled {
+            round_rect(area, 9.0, fade(RAISED, 0.5));
+            draw_centered(
+                label,
+                area.x + area.w * 0.5,
+                area.y + area.h * 0.5 + 7.0,
+                BODY,
+                MUTED,
+            );
+            return false;
+        }
+        let hit = self.hit(area);
+        let (fill, ink) = match (look, hit.hover) {
+            (Look::Primary, false) => (ACCENT, INK),
+            (Look::Primary, true) => (Color::from_hex(0xffe97c), INK),
+            (Look::Chosen, _) => (TEXT, INK),
+            (_, true) => (HOVER, TEXT),
+            _ => (RAISED, TEXT),
+        };
+        round_rect(area, 9.0, fill);
+        if look == Look::Plain {
+            round_line(area, 9.0, 1.0, LINE);
+        }
+        focus_ring(area, 9.0, hit);
+        draw_centered(
+            label,
+            area.x + area.w * 0.5,
+            area.y + area.h * 0.5 + 7.0,
+            BODY,
+            ink,
+        );
+        hit.clicked
+    }
+
+    /// A row of options with one in use. Returns the one that was pressed.
+    pub(super) fn choice(&mut self, area: Rect, options: &[&str], current: usize) -> Option<usize> {
+        round_rect(area, 10.0, RAISED);
+        let width = (area.w - 8.0) / options.len() as f32;
+        let mut picked = None;
+        for (i, option) in options.iter().enumerate() {
+            let cell = Rect::new(
+                area.x + 4.0 + width * i as f32,
+                area.y + 4.0,
+                width,
+                area.h - 8.0,
+            );
+            let hit = self.hit(cell);
+            if i == current {
+                round_rect(cell, 6.0, TEXT);
+            } else if hit.hover {
+                round_rect(cell, 6.0, HOVER);
+            }
+            focus_ring(cell, 6.0, hit);
+            let ink = if i == current { INK } else { SOFT };
+            let middle = vec2(cell.x + cell.w * 0.5, cell.y + cell.h * 0.5 + 6.0);
+            draw_centered(option, middle.x, middle.y, 18.0, ink);
+            if hit.clicked {
+                picked = Some(i);
+            }
+        }
+        picked
+    }
+
+    /// A list entry on the menus. The match ball sits next to whichever one is on.
+    pub(super) fn entry(&mut self, area: Rect, label: &str) -> bool {
+        let hit = self.hit(area);
+        let on = hit.hover || hit.focus;
+        if on {
+            round_rect(area, 9.0, RAISED);
+            render::draw_ball(vec2(area.x + 24.0, area.y + area.h * 0.5));
+        }
+        focus_ring(area, 9.0, hit);
+        let color = if on { TEXT } else { SOFT };
+        draw_text(
+            label,
+            area.x + if on { 48.0 } else { 16.0 },
+            area.y + area.h * 0.5 + 8.0,
+            24.0,
+            color,
+        );
+        hit.clicked
+    }
+
+    /// A short fade when a screen opens. Call after everything else is drawn.
+    pub(super) fn fade_in(&self) {
+        let left = (1.0 - self.age / 0.22).clamp(0.0, 1.0);
+        if left > 0.0 {
+            cover(fade(BASE, left * left * left));
+        }
+    }
+}
+
+pub(super) fn focus_ring(area: Rect, radius: f32, hit: Hit) {
+    if hit.focus {
+        let ring = Rect::new(area.x - 4.0, area.y - 4.0, area.w + 8.0, area.h + 8.0);
+        round_line(ring, radius + 4.0, 2.0, ACCENT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: Rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+    const B: Rect = Rect::new(20.0, 0.0, 10.0, 10.0);
+
+    // One frame with two widgets; which of them was pressed.
+    fn frame(ui: &mut Ui) -> [bool; 2] {
+        ui.begin();
+        [ui.hit(A).clicked, ui.hit(B).clicked]
+    }
+
+    #[test]
+    fn the_keyboard_walks_through_the_widgets_and_the_mouse_takes_over() {
+        let mut ui = Ui::default();
+        frame(&mut ui);
+        ui.enter = true;
+        assert_eq!(frame(&mut ui), [false, false]);
+        ui.step = 1;
+        assert_eq!(frame(&mut ui), [true, false]);
+        assert_eq!(frame(&mut ui), [false, true]);
+        assert_eq!(frame(&mut ui), [true, false]);
+        ui.step = 0;
+        ui.enter = false;
+        ui.mouse = vec2(25.0, 5.0);
+        ui.pressed = true;
+        assert_eq!(frame(&mut ui), [false, true]);
+        ui.pressed = false;
+        ui.enter = true;
+        assert_eq!(frame(&mut ui), [false, false]);
+    }
+}

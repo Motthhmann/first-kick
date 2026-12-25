@@ -9,6 +9,7 @@ use crate::passing::{
     aerial_safety, aerial_speed, arc_point, intercept, pass_safety, pass_speed, plan_pass,
     through_speed, travel_time,
 };
+use crate::squad::{BACK, FORMATIONS, FRONT, LEFT, RIGHT};
 use macroquad::rand::gen_range;
 
 const CENTER_Y: f32 = H * 0.5;
@@ -26,7 +27,7 @@ pub(super) struct Weights {
     travel: f32,
     box_run: f32,
     // How good a pass must look before giving up the ball.
-    pass_threshold: f32,
+    pub(super) pass_threshold: f32,
 }
 
 impl Default for Weights {
@@ -158,33 +159,22 @@ pub(super) fn is_cross_option(game: &Game, from: usize, receiver: Vec2) -> bool 
 
 // Where a player belongs when nothing better is on. The shape moves with the ball.
 fn shape_target(index: usize, ball: Vec2, formation: usize, attacking: bool) -> Vec2 {
-    // Striker, playmaker, winger, anchor.
-    let shapes = [
-        [(0.48, 0.50), (0.38, 0.27), (0.38, 0.73), (0.24, 0.50)],
-        [(0.44, 0.50), (0.38, 0.17), (0.38, 0.83), (0.22, 0.50)],
-        [(0.54, 0.50), (0.47, 0.28), (0.47, 0.72), (0.30, 0.50)],
-    ];
     let home = index < 5;
-    let (x, y) = shapes[formation % shapes.len()][index % 5];
+    let (x, y) = FORMATIONS[formation].spots[index % 5];
     let progress = if home { ball.x / W } else { 1.0 - ball.x / W } - 0.5;
     let shift = if attacking {
         progress * 0.60 + 0.06
     } else {
         progress * 0.40 - 0.05
     };
-    let furthest = if index % 5 == 3 { 0.62 } else { 0.86 };
+    let furthest = if index % 5 == BACK { 0.62 } else { 0.86 };
     let x = (x + shift).clamp(0.10, furthest);
     let y = (y + (ball.y / H - 0.5) * 0.2).clamp(0.14, 0.86);
     vec2(W * if home { x } else { 1.0 - x }, H * y)
 }
 
 fn formation_of(game: &Game, side: Side) -> usize {
-    // The formation buttons belong to the player, so the away side stays balanced.
-    if side == Side::Home {
-        game.formation
-    } else {
-        0
-    }
+    game.formations[side.idx()]
 }
 
 /// Change velocity by at most `grip` per second, so nobody turns on the spot.
@@ -225,6 +215,16 @@ pub(super) fn nearest_opponent_to(game: &Game, side: Side, point: Vec2) -> f32 {
         .fold(500.0_f32, f32::min)
 }
 
+// How much an archetype wants to be near goal, wherever they play.
+fn eagerness(role: PlayerRole) -> f32 {
+    match role {
+        PlayerRole::Striker => 0.2,
+        PlayerRole::Winger => 0.1,
+        PlayerRole::Playmaker => -0.1,
+        _ => 0.0,
+    }
+}
+
 // Rate spots over the whole pitch and return the best place to offer a pass.
 fn support_spot(game: &Game, i: usize, ball: Vec2) -> Vec2 {
     let me = &game.players[i];
@@ -232,11 +232,10 @@ fn support_spot(game: &Game, i: usize, ball: Vec2) -> Vec2 {
     let weights = &game.weights[side.idx()];
     let base = shape_target(i, ball, formation_of(game, side), true);
     let danger = weights.danger
-        * match me.role {
-            PlayerRole::Striker => 1.3,
-            PlayerRole::Winger => 1.0,
-            PlayerRole::Playmaker => 0.8,
-            _ => 0.1,
+        * match (i % 5, me.role) {
+            (BACK, _) => 0.1,
+            (FRONT, role) => 1.1 + eagerness(role),
+            (_, role) => 0.9 + eagerness(role),
         };
     let teammates: Vec<Vec2> = game
         .players
@@ -285,7 +284,7 @@ fn support_spot(game: &Game, i: usize, ball: Vec2) -> Vec2 {
         }
     }
     // With the ball out wide, attack the near post, the far post and the penalty spot.
-    if is_wide_attack(side, ball) && me.role != PlayerRole::Anchor {
+    if is_wide_attack(side, ball) && i % 5 != BACK {
         let goal = target_goal(side);
         let flank = (ball.y - CENTER_Y).signum();
         for (depth, across) in [(95.0, 75.0), (95.0, -100.0), (185.0, -10.0)] {
@@ -330,7 +329,7 @@ fn defensive_orders(
         let cost = |i: usize| {
             let p = &game.players[i];
             let same = mark.is_some() && p.mark == mark;
-            let anchor = prefer_anchor && p.role == PlayerRole::Anchor;
+            let anchor = prefer_anchor && i % 5 == BACK;
             p.pos.distance(target) - if same { 35.0 } else { 0.0 } - if anchor { 60.0 } else { 0.0 }
         };
         let nearest = (0..free.len()).min_by(|a, b| cost(free[*a]).total_cmp(&cost(free[*b])));
@@ -547,10 +546,10 @@ pub(super) fn answer_call(game: &mut Game, i: usize) -> bool {
 // each to whichever of their spots is most open.
 fn goal_kick_run(game: &Game, i: usize) -> Vec2 {
     let p = &game.players[i];
-    let (depth, lanes): (f32, &[f32]) = match p.role {
-        PlayerRole::Striker => (0.66, &[0.35, 0.50, 0.65]),
-        PlayerRole::Winger => (0.54, &[0.15, 0.85]),
-        PlayerRole::Playmaker => (0.36, &[0.30, 0.70]),
+    let (depth, lanes): (f32, &[f32]) = match i % 5 {
+        FRONT => (0.66, &[0.35, 0.50, 0.65]),
+        RIGHT => (0.54, &[0.15, 0.85]),
+        LEFT => (0.36, &[0.30, 0.70]),
         _ => (0.22, &[0.16, 0.84]),
     };
     let x = if p.side == Side::Home {
@@ -729,7 +728,7 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
             steer(&mut game.players[i], Vec2::ZERO, 1500.0, dt);
             continue;
         }
-        let (side, pos, role) = (p.side, p.pos, p.role);
+        let (side, pos) = (p.side, p.pos);
         let carrying = carrier == Some(i);
         let attacking = side == attacking_side;
         let mut urgent = carrying;
@@ -813,10 +812,8 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
                 dt,
             );
         }
-        let forward_run = attacking
-            && !carrying
-            && role != PlayerRole::Anchor
-            && (target.x - pos.x) * side.sign() > 35.0;
+        let forward_run =
+            attacking && !carrying && i % 5 != BACK && (target.x - pos.x) * side.sign() > 35.0;
         let worth_sprinting = distance > 82.0 && (recovering || urgent || forward_run)
             // A carrier with someone right on them cannot open up their stride.
             && (!carrying || strain > 60.0);

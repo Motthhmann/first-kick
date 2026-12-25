@@ -4,6 +4,7 @@ use crate::dribble::{self, Move, knock_on};
 use crate::duel::slide_tackle;
 use crate::passing::{aerial_speed, pass_safety, pass_speed, through_speed, travel_time};
 use crate::render::{formation_button, switch_button};
+use crate::squad::FORMATIONS;
 use macroquad::rand::gen_range;
 
 pub(super) fn movement_input() -> (Vec2, bool) {
@@ -182,21 +183,18 @@ fn switch_player(game: &mut Game, cursor: Vec2) {
 }
 
 pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
-    if is_key_pressed(KeyCode::P) && game.phase == Phase::Playing {
-        game.paused = !game.paused;
-    }
     if game.paused || game.phase != Phase::Playing {
         return;
     }
-    if is_key_pressed(KeyCode::X) {
-        game.formation = (game.formation + 1) % 3;
-        let label = ["Balanced", "Wide", "Attacking"][game.formation];
-        game.toast(&format!("{} formation", label));
-    }
-    if is_key_pressed(KeyCode::Z) {
-        game.formation = (game.formation + 2) % 3;
-        let label = ["Balanced", "Wide", "Attacking"][game.formation];
-        game.toast(&format!("{} formation", label));
+    let count = FORMATIONS.len();
+    for (key, step) in [(KeyCode::X, 1), (KeyCode::Z, count - 1)] {
+        if is_key_pressed(key) {
+            game.formations[0] = (game.formations[0] + step) % count;
+            game.toast(&format!(
+                "{} formation",
+                FORMATIONS[game.formations[0]].name
+            ));
+        }
     }
     let cursor = cursor_on_pitch();
     if is_key_pressed(KeyCode::V) {
@@ -214,6 +212,10 @@ pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
     }
 
     game.lofted = is_key_down(KeyCode::Space);
+    if game.mouse_busy {
+        game.mouse_busy = is_mouse_button_down(MouseButton::Left);
+        return;
+    }
     let mine = game.ball.carrier == Some(game.selected);
     if !mine {
         game.aim = false;
@@ -221,7 +223,7 @@ pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
     }
     if is_mouse_button_pressed(MouseButton::Left) {
         if formation_button().contains(cursor) {
-            game.formation = (game.formation + 1) % 3;
+            game.formations[0] = (game.formations[0] + 1) % count;
         } else if switch_button().contains(cursor) {
             game.quick_switch_mode = match game.quick_switch_mode {
                 QuickSwitchMode::Ball => QuickSwitchMode::Cursor,
@@ -313,15 +315,15 @@ fn skill_move(game: &mut Game, i: usize, direction: Vec2) {
         if knock_on(game, i, direction) {
             game.phrase("CATCH ME!", Some(i), pos, WHITE);
         } else {
-            game.toast("Not ready to knock it on yet.");
+            game.toast("Not ready to knock it on yet");
         }
         return;
     }
     if !dribble::start(game, i, direction) {
         game.toast(if game.players[i].dribble_cooldown > 0.0 {
-            "Dribble is recharging."
+            "Skill move is recharging"
         } else {
-            "Too tired for a skill move. Slow down to recover."
+            "Too tired for a skill move, slow down to recover"
         });
         return;
     }

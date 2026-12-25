@@ -1,0 +1,7 @@
+cap = sphere(1.0, segs=48) | scale(1.16,1.05,0.56) | cut(box(4,4,2,at=(0,0,-1.0))) | move(0,0.0,0.56) | mat("tweed", color=(0.52,0.40,0.28), roughness=0.95)
+band = cyl(1.0,0.12,segs=48) | scale(1.12,1.02,1) | move(0,0,0.55) | mat("band", color=(0.38,0.28,0.19), roughness=0.95)
+peak = sphere(0.62, segs=40) | scale(1.25,0.9,0.22) | move(0,-0.95,0.50) | mat("peak", color=(0.42,0.31,0.21), roughness=0.95)
+button = sphere(0.10) | move(0,-0.35,1.10) | mat("button", color=(0.38,0.28,0.19), roughness=0.9)
+_half = sweep(ellipse2d(0.115,0.10), bezier([(0,-1.05,-0.02),(0.20,-1.12,0.06),(0.40,-1.05,-0.10),(0.56,-0.95,0.02)], segs=14), scales=[0.9,1.0,0.7,0.0], cap="round")
+tash = _half | mat("tash", color=(0.60,0.33,0.14), roughness=0.9)
+tash2 = _half | mirror(x) | mat("tash2", color=(0.60,0.33,0.14), roughness=0.9)

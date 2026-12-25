@@ -1,0 +1,4 @@
+body = sphere(1.0, segs=64) | mat("black", color=(0.17,0.16,0.20), roughness=0.7)
+def stripe(z,h) = sphere(1.008, segs=64) | intersect(box(3,3,h,at=(0,0,z)))
+a = stripe(-0.10,0.10) | mat("ra", color=(0.66,0.09,0.20), roughness=0.7)
+b = stripe(-0.84,0.10) | mat("rb", color=(0.66,0.09,0.20), roughness=0.7)

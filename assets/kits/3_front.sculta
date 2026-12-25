@@ -1,0 +1,8 @@
+hair = sphere(1.05, segs=48) | cut(box(4,4,4,at=(0,0,-1.30))) | mat("hair", color=(0.80,0.58,0.22), roughness=0.8)
+def tuft(x,z,w,h) = sphere(1.0, segs=32) | scale(w,0.42,h) | move(x,-0.30,z)
+t0 = tuft(-0.56,0.96,0.24,0.24) | mat("t0", color=(0.86,0.65,0.27), roughness=0.8)
+t1 = tuft(-0.24,1.10,0.25,0.33) | mat("t1", color=(0.92,0.73,0.33), roughness=0.8)
+t2 = tuft(0.12,1.17,0.26,0.38) | mat("t2", color=(0.88,0.67,0.28), roughness=0.8)
+t3 = tuft(0.48,1.04,0.25,0.31) | mat("t3", color=(0.93,0.75,0.36), roughness=0.8)
+band = sphere(1.075, segs=64) | intersect(box(3,3,0.24,at=(0,0,0.60))) | mat("band", color=(0.97,0.96,0.93), roughness=0.9)
+line = sphere(1.085, segs=64) | intersect(box(3,3,0.07,at=(0,0,0.60))) | mat("line", color=(0.76,0.11,0.13), roughness=0.9)

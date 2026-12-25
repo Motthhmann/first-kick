@@ -11,11 +11,14 @@ pub(super) struct Upgrade {
     pub(super) drawback: &'static str,
     pub(super) quality: u8,
     keeper: bool,
-    /// Picks the card's colour and letter.
+    /// Picks the card's colour, and which archetypes are dealt it most.
     pub(super) stat: UpgradeStat,
     pub(super) ability: Option<Ability>,
     apply: fn(&mut Player),
 }
+
+// How often a card comes from what the player's archetype is good at.
+const OWN_CARD_PERCENT: u32 = 65;
 
 fn add(stat: &mut f32, amount: f32) {
     *stat = (*stat + amount).clamp(1.0, 10.0);
@@ -293,6 +296,33 @@ const CARDS: &[Upgrade] = &[
     ),
     ability(
         2,
+        "Airmail",
+        "High passes fly 35% faster.",
+        "",
+        false,
+        S::Pass,
+        A::Airmail,
+    ),
+    ability(
+        2,
+        "On a String",
+        "Passes home in on teammates twice as much, from further away.",
+        "",
+        false,
+        S::Vision,
+        A::OnAString,
+    ),
+    ability(
+        2,
+        "Interceptor",
+        "Reach further to cut out opponents' passes.",
+        "",
+        false,
+        S::Tackle,
+        A::Interceptor,
+    ),
+    ability(
+        2,
         "Big Punch",
         "Saves are punched far upfield.",
         "Never holds on to a real shot.",
@@ -464,7 +494,7 @@ pub(super) fn title_of(ability: Ability) -> &'static str {
 pub(super) fn upgrade_apply(p: &mut Player, upgrade: Upgrade) {
     (upgrade.apply)(p);
     p.abilities.extend(upgrade.ability);
-    p.upgrade_marks.push(upgrade.stat);
+    p.cards.push(upgrade);
 }
 
 fn roll_quality(win_pick: bool) -> u8 {
@@ -474,6 +504,11 @@ fn roll_quality(win_pick: bool) -> u8 {
         n if n < two => 2,
         _ => 3,
     }
+}
+
+/// A card from what this archetype is good at.
+pub(super) fn is_favoured(role: PlayerRole, card: &Upgrade) -> bool {
+    squad::archetype(role).favours.contains(&card.stat)
 }
 
 fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
@@ -493,6 +528,13 @@ fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
                 .filter(|c| c.ability.is_none_or(|a| !p.has(a)))
                 .filter(|c| cards.iter().all(|taken| taken.title != c.title))
                 .collect();
+            let mut own = pool.clone();
+            own.retain(|c| is_favoured(p.role, c));
+            let pool = if !own.is_empty() && gen_range(0, 100) < OWN_CARD_PERCENT {
+                own
+            } else {
+                pool
+            };
             if !pool.is_empty() {
                 cards.push(*pool[gen_range(0, pool.len())]);
                 break;
@@ -510,79 +552,22 @@ pub(super) fn upgrade_target(game: &mut Game, target: usize) {
     game.phase = Phase::ChooseUpgrade;
 }
 
-/// Set up the next match of the run against a stronger team with a new ability.
+/// On to the next team of the run, starting from the team sheet.
 pub(super) fn next_match(game: &mut Game) {
     game.stage += 1;
     game.win_pick = false;
-    game.skill[1] = ai::Skill::opponents(game.stage);
     game.score = [0, 0];
-    game.time_left = 180.0;
     game.overtime = false;
     game.winner = None;
     game.stats = Default::default();
+    game.last_goal = None;
     for p in &mut game.players {
         p.snowball = 0.0;
-        if p.side == Side::Away {
-            strengthen(&mut p.stats, p.keeper);
-        }
+        p.record = Default::default();
     }
-    // Only abilities the computer gets full use of.
-    let small = [
-        A::GiveAndGo,
-        A::BankShot,
-        A::Nutmeg,
-        A::Reckless,
-        A::FirstTime,
-    ];
-    let big = [
-        A::Knuckleball,
-        A::Phantom,
-        A::Maestro,
-        A::Bulldozer,
-        A::Snowball,
-    ];
-    let pool = if game.stage <= 3 { small } else { big };
-    let learned = pool[gen_range(0, pool.len())];
-    let free: Vec<usize> = (5..9).filter(|i| !game.players[*i].has(learned)).collect();
-    let mut news = String::new();
-    if !free.is_empty() {
-        let p = &mut game.players[free[gen_range(0, free.len())]];
-        p.abilities.push(learned);
-        news = format!("  Their {} has {}.", p.name, title_of(learned));
-    }
-    game.phase = Phase::Playing;
-    game.reset_kickoff(Side::Home);
-    game.toast(&format!("Match {} of {RUN_LENGTH}.{news}", game.stage));
-    game.message_time = 5.0;
-}
-
-fn strengthen(s: &mut Stats, keeper: bool) {
-    let used: Vec<&mut f32> = if keeper {
-        vec![
-            &mut s.dive,
-            &mut s.hands,
-            &mut s.height,
-            &mut s.agility,
-            &mut s.reaction,
-            &mut s.pass,
-        ]
-    } else {
-        vec![
-            &mut s.shot,
-            &mut s.dribble,
-            &mut s.pass,
-            &mut s.tackle,
-            &mut s.physique,
-            &mut s.speed,
-            &mut s.stamina,
-            &mut s.vision,
-            &mut s.iq,
-            &mut s.composure,
-        ]
-    };
-    for stat in used {
-        add(stat, 0.35);
-    }
+    teams::line_up(game);
+    place_players(&mut game.players);
+    game.phase = Phase::TeamSheet;
 }
 
 #[cfg(test)]
@@ -639,20 +624,33 @@ mod tests {
     }
 
     #[test]
-    fn the_next_match_starts_clean_against_a_stronger_team() {
+    fn archetypes_are_dealt_mostly_their_own_cards_but_not_only() {
+        for a in &squad::ARCHETYPES {
+            let mut game = Game::new();
+            game.players[0].role = a.role;
+            let mut own = 0;
+            for _ in 0..400 {
+                upgrade_target(&mut game, 0);
+                own += game.cards.iter().filter(|c| is_favoured(a.role, c)).count();
+            }
+            let share = own as f32 / 1200.0;
+            assert!((0.50..0.85).contains(&share), "{}: {share}", a.name);
+        }
+    }
+
+    #[test]
+    fn the_next_match_starts_clean_against_the_next_team() {
         let mut game = Game::new();
-        let before = game.players[5].stats.shot;
+        let strength = |game: &Game| game.skill[1].attack + game.players[9].stats.dive;
+        let before = strength(&game);
         game.score = [3, 1];
         game.overtime = true;
+        game.players[0].record.goals = 3;
+        game.players[0].run.goals = 3;
         next_match(&mut game);
         assert!(game.stage == 2 && game.score == [0, 0] && !game.overtime);
-        assert!(game.players[5].stats.shot > before);
-        assert_eq!(
-            game.players
-                .iter()
-                .map(|p| p.abilities.len())
-                .sum::<usize>(),
-            1
-        );
+        assert!(game.phase == Phase::TeamSheet && strength(&game) > before);
+        assert!(game.players[0].record.goals == 0 && game.players[0].run.goals == 3);
+        assert_eq!(game.players.len(), 10);
     }
 }

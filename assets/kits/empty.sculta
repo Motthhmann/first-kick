@@ -1,0 +1,1 @@
+dot = sphere(0.01) | move(50,0,0) | mat("x", color=(1,1,1))

@@ -1,3 +1,4 @@
+//! Draws a match: the pitch, the players in their kits, the HUD and the aim cues.
 use super::*;
 use crate::abilities::{DECOY_LIFE, evolution};
 use crate::ai::nrm;
@@ -6,98 +7,173 @@ use crate::diagnostics::report;
 use crate::dribble::{self, Move};
 use crate::duel::{max_pressure, pressers, slide_hit, tackle_zone};
 use crate::passing::arc_point;
-use crate::upgrades::{next_match, title_of, upgrade_apply, upgrade_target};
+use crate::squad::{FORMATIONS, archetype};
+use crate::ui::{
+    ACCENT, BASE, GOOD, HOVER, LINE, MUTED, PANEL, SOFT, TEXT, draw_centered, draw_label,
+    draw_right, draw_text, fade, round_line, round_rect, text_width,
+};
+use crate::upgrades::title_of;
 
 // Each layout is defined once and used for both drawing and clicking.
 pub(super) fn formation_button() -> Rect {
-    Rect::new(W - 412.0, 3.0, 190.0, 28.0)
+    Rect::new(W - 376.0, 4.0, 176.0, 28.0)
 }
 
 pub(super) fn switch_button() -> Rect {
-    Rect::new(W - 216.0, 3.0, 204.0, 28.0)
-}
-
-fn card_row(i: usize, count: f32, width: f32, gap: f32, y: f32, height: f32) -> Rect {
-    let start = (W - width * count - gap * (count - 1.0)) * 0.5;
-    Rect::new(start + i as f32 * (width + gap), y, width, height)
-}
-
-fn player_card(i: usize) -> Rect {
-    card_row(i, 5.0, 226.0, 14.0, H * 0.24, H * 0.55)
-}
-
-fn upgrade_card(i: usize) -> Rect {
-    card_row(i, 3.0, 380.0, 24.0, H * 0.25, H * 0.52)
-}
-
-fn restart_button() -> Rect {
-    Rect::new(W * 0.5 - 150.0, H * 0.66, 300.0, 62.0)
-}
-
-thread_local! {
-    static FONT: Font =
-        load_ttf_font_from_bytes(include_bytes!("../assets/Barlow-SemiBold.ttf")).unwrap();
-}
-
-// Glyph height in window pixels for a size on the pitch, so text stays sharp when
-// the picture is scaled. Quarter steps limit how many sizes are cached.
-fn glyph_pixels(size: f32) -> f32 {
-    let zoom = (fit_pitch(screen_width(), screen_height()).0 * 4.0).ceil() / 4.0;
-    (size * zoom).round().max(1.0)
-}
-
-fn text_width(text: &str, size: f32) -> f32 {
-    let pixels = glyph_pixels(size);
-    FONT.with(|font| measure_text(text, Some(font), pixels as u16, size / pixels).width)
-}
-
-fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
-    let pixels = glyph_pixels(size);
-    FONT.with(|font| {
-        draw_text_ex(
-            text,
-            x,
-            y,
-            TextParams {
-                font: Some(font),
-                font_size: pixels as u16,
-                font_scale: size / pixels,
-                color,
-                ..Default::default()
-            },
-        )
-    });
-}
-
-fn draw_centered(text: &str, x: f32, y: f32, size: f32, color: Color) {
-    draw_text(text, x - text_width(text, size) * 0.5, y, size, color);
-}
-
-// A label on a dark plate, readable on top of anything.
-fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
-    let width = text_width(text, size) + 20.0;
-    let plate = Color::from_rgba(10, 24, 26, 235);
-    let x = x.clamp(width * 0.5 + 4.0, W - width * 0.5 - 4.0);
-    draw_rectangle(x - width * 0.5, y - size, width, size * 1.4, plate);
-    draw_centered(text, x, y, size, color);
+    Rect::new(W - 192.0, 4.0, 184.0, 28.0)
 }
 
 fn draw_button_panel(area: Rect, mouse: Vec2) {
-    let (fill, line, thickness) = if area.contains(mouse) {
-        (
-            Color::from_rgba(37, 63, 46, 238),
-            Color::from_rgba(196, 255, 156, 235),
-            2.0,
-        )
+    let fill = if area.contains(mouse) { HOVER } else { PANEL };
+    round_rect(area, 7.0, fade(fill, 0.92));
+    round_line(area, 7.0, 1.0, LINE);
+}
+
+// ---- Kits. Every look was modelled in Sculta (`assets/kits`) and has three layers:
+// what is behind the body, the body, and what goes over the face.
+#[derive(Clone, Copy)]
+enum Layer {
+    Behind,
+    Body,
+    Front,
+}
+
+thread_local! {
+    static KITS: [Texture2D; 2] = [
+        Texture2D::from_file_with_format(include_bytes!("../assets/kits_128.png"), None),
+        Texture2D::from_file_with_format(include_bytes!("../assets/kits_320.png"), None),
+    ];
+}
+
+// `kit` 0 is the plain body, tinted by archetype; the six teams follow.
+fn draw_layer(kit: usize, layer: Layer, center: Vec2, radius: f32, tint: Color) {
+    KITS.with(|sheets| {
+        let small = radius * fit_pitch(screen_width(), screen_height()).0 < 40.0;
+        let sheet = &sheets[if small { 0 } else { 1 }];
+        let cell = sheet.width() / (teams::TEAMS.len() + 1) as f32;
+        // A cell is four radii wide, so hair and arms have room round the body.
+        let size = radius * 4.0;
+        draw_texture_ex(
+            sheet,
+            center.x - size * 0.5,
+            center.y - size * 0.5,
+            tint,
+            DrawTextureParams {
+                dest_size: Some(vec2(size, size)),
+                source: Some(Rect::new(
+                    cell * kit as f32,
+                    cell * layer as usize as f32,
+                    cell,
+                    cell,
+                )),
+                ..Default::default()
+            },
+        );
+    });
+}
+
+// What sticks out behind a player. Bare arms come in different skin tones.
+fn draw_behind(p: &Player, center: Vec2, radius: f32) {
+    const TONES: [Color; 5] = [
+        Color::from_hex(0xffffff),
+        Color::from_hex(0x9c7a6a),
+        Color::from_hex(0xe6cdbd),
+        Color::from_hex(0x74584c),
+        Color::from_hex(0xf6e2d4),
+    ];
+    let bare_arms = teams::TEAMS
+        .get(p.kit.wrapping_sub(1))
+        .is_some_and(|t| t.bare_arms);
+    let tint = if bare_arms {
+        TONES[p.number % 5]
     } else {
-        (
-            Color::from_rgba(12, 24, 27, 204),
-            Color::from_rgba(231, 245, 225, 70),
-            1.0,
-        )
+        WHITE
     };
-    draw_rectangle(area.x, area.y, area.w, area.h, fill);
-    draw_rectangle_lines(area.x, area.y, area.w, area.h, thickness, line);
+    draw_layer(p.kit, Layer::Behind, center, radius, tint);
+}
+
+// Body, face, number and headwear. `turn` is how far they have spun away from us.
+fn draw_figure(p: &Player, center: Vec2, radius: f32, turn: f32, number: bool) {
+    let scale = radius / PLAYER_R;
+    if p.flash_timer > 0.0 {
+        draw_layer(0, Layer::Body, center, radius, WHITE);
+    } else {
+        let tint = if p.kit == 0 {
+            role_color(p.role)
+        } else {
+            WHITE
+        };
+        draw_layer(p.kit, Layer::Body, center, radius, tint);
+        if p.kit == 0 {
+            // Lifts the shaded lower half, so the number stands out from it.
+            draw_circle(center.x, center.y, radius * 0.96, fade(tint, 0.5));
+        }
+    }
+    let face = center.x + turn.sin() * radius * 0.62;
+    let width = turn.cos();
+    if width > 0.05 {
+        for side in [-1.0, 1.0] {
+            let eye = vec2(face + side * 5.6 * scale * width, center.y - 4.0 * scale);
+            draw_circle(eye.x, eye.y, 3.4 * scale, Color::from_hex(0xf6f7f2));
+            draw_circle(
+                eye.x,
+                eye.y + 0.4 * scale,
+                1.9 * scale,
+                Color::from_hex(0x15201f),
+            );
+        }
+    }
+    draw_layer(p.kit, Layer::Front, center, radius, WHITE);
+    if number || width < 0.0 {
+        let ink = if p.kit == 0 {
+            Color::from_hex(0x0f201f)
+        } else {
+            WHITE
+        };
+        let label = if p.keeper {
+            "GK".to_owned()
+        } else {
+            p.number.to_string()
+        };
+        let baseline = center.y + 13.0 * scale;
+        draw_centered(&label, center.x, baseline, 15.0 * scale, ink);
+    }
+}
+
+/// The look of one of the six teams, without a shirt number.
+pub(super) fn draw_team_face(team: usize, center: Vec2, radius: f32) {
+    let stats = Stats::field();
+    let mut p = Player::new("", 0, Side::Away, PlayerRole::Striker, stats);
+    p.kit = team + 1;
+    draw_behind(&p, center, radius);
+    draw_figure(&p, center, radius, 0.0, false);
+}
+
+/// A still picture of a player for menus and tables.
+pub(super) fn draw_portrait(p: &Player, center: Vec2, radius: f32) {
+    draw_behind(p, center, radius);
+    draw_figure(p, center, radius, 0.0, true);
+    if p.kit == 0 {
+        let blue = home_color();
+        draw_circle_lines(center.x, center.y, radius, (radius * 0.12).max(2.0), blue);
+    }
+}
+
+/// The left `shown` share of the pitch, drawn into `area` as a tactics board.
+pub(super) fn draw_pitch_lines(area: Rect, shown: f32) {
+    let at = |x: f32, y: f32| vec2(area.x + area.w * x / shown, area.y + area.h * y);
+    let unit = area.h;
+    round_rect(area, 14.0, Color::from_hex(0x1f6843));
+    let line = Color::from_rgba(226, 243, 222, 120);
+    let half = at(0.5, 0.0);
+    draw_line(half.x, area.y, half.x, area.y + area.h, 2.0, line);
+    draw_circle_lines(half.x, area.y + area.h * 0.5, unit * 0.14, 2.0, line);
+    for (width, height) in [(0.14, 0.43), (0.053, 0.215)] {
+        let corner = at(0.0, 0.5 - height * 0.5);
+        let across = area.w * width / shown;
+        draw_rectangle_lines(corner.x, corner.y, across, unit * height, 4.0, line);
+    }
+    round_line(area, 14.0, 2.0, line);
 }
 
 fn draw_pitch(w: f32, h: f32) {
@@ -177,30 +253,29 @@ fn draw_pitch(w: f32, h: f32) {
     }
 }
 
-fn team_color(side: Side) -> Color {
+fn home_color() -> Color {
+    Color::from_rgba(75, 185, 255, 255)
+}
+
+pub(super) fn side_color(game: &Game, side: Side) -> Color {
     if side == Side::Home {
-        Color::from_rgba(75, 185, 255, 255)
+        home_color()
     } else {
-        Color::from_rgba(255, 104, 111, 255)
+        game.opponent().color
     }
 }
 
-fn role_color(role: PlayerRole, side: Side) -> Color {
-    let base = match role {
+pub(super) fn role_color(role: PlayerRole) -> Color {
+    match role {
         PlayerRole::Striker => Color::from_rgba(255, 125, 107, 255),
         PlayerRole::Playmaker => Color::from_rgba(102, 222, 224, 255),
         PlayerRole::Winger => Color::from_rgba(248, 218, 107, 255),
         PlayerRole::Anchor => Color::from_rgba(177, 145, 244, 255),
         PlayerRole::Keeper => Color::from_rgba(164, 237, 126, 255),
-    };
-    if side == Side::Home {
-        base
-    } else {
-        Color::new(base.r * 0.88, base.g * 0.88, base.b * 0.96, 1.0)
     }
 }
 
-fn upgrade_color(stat: UpgradeStat) -> Color {
+pub(super) fn upgrade_color(stat: UpgradeStat) -> Color {
     match stat {
         UpgradeStat::Shot => Color::from_rgba(255, 135, 104, 255),
         UpgradeStat::Dribble => Color::from_rgba(250, 215, 112, 255),
@@ -209,7 +284,7 @@ fn upgrade_color(stat: UpgradeStat) -> Color {
         UpgradeStat::Physique => Color::from_rgba(240, 159, 111, 255),
         UpgradeStat::Speed => Color::from_rgba(140, 226, 134, 255),
         UpgradeStat::Stamina => Color::from_rgba(144, 214, 183, 255),
-        UpgradeStat::Vision => Color::from_rgba(130, 192, 255, 255),
+        UpgradeStat::Vision | UpgradeStat::Iq => Color::from_rgba(130, 192, 255, 255),
         UpgradeStat::Composure => Color::from_rgba(255, 185, 218, 255),
         UpgradeStat::Dive => Color::from_rgba(125, 206, 244, 255),
         UpgradeStat::Hands => Color::from_rgba(158, 241, 180, 255),
@@ -220,10 +295,10 @@ fn upgrade_color(stat: UpgradeStat) -> Color {
 }
 
 fn draw_upgrade_marks(p: &Player, center: Vec2, radius: f32) {
-    for (i, mark) in p.upgrade_marks.iter().take(8).enumerate() {
+    for (i, card) in p.cards.iter().take(8).enumerate() {
         let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / 8.0;
         let point = center + vec2(angle.cos(), angle.sin()) * (radius * 0.72);
-        draw_circle(point.x, point.y, 3.2, upgrade_color(*mark));
+        draw_circle(point.x, point.y, 3.2, upgrade_color(card.stat));
         draw_circle_lines(point.x, point.y, 3.2, 0.8, WHITE);
     }
 }
@@ -285,7 +360,12 @@ fn draw_pressure_bar(game: &Game) {
     };
     let strain = game.strain().min(1.0);
     let width = 0.80 * max_pressure(p);
-    let (x, y) = (p.pos.x - width * 0.5, p.pos.y - PLAYER_R - 30.0);
+    let mut y = p.pos.y - PLAYER_R - 30.0;
+    if y < 40.0 {
+        // No room above them by the top line.
+        y = p.pos.y + PLAYER_R + 26.0;
+    }
+    let x = p.pos.x - width * 0.5;
     let back = Color::from_rgba(8, 18, 20, 235);
     draw_rectangle(x - 3.0, y - 3.0, width + 6.0, 16.0, back);
     let fill = if strain < 0.4 {
@@ -320,7 +400,7 @@ fn draw_pressure_bar(game: &Game) {
     let zone_x = x + width * zone;
     draw_line(zone_x, y - 4.0, zone_x, y + 14.0, 2.5, WHITE);
     if wins {
-        let label = if charging { "LET GO!" } else { "TACKLE!" };
+        let label = if charging { "Let go" } else { "Tackle now" };
         let red = Color::from_rgba(255, 190, 120, 255);
         draw_label(label, p.pos.x, y - 11.0, 20.0, red);
     }
@@ -328,8 +408,7 @@ fn draw_pressure_bar(game: &Game) {
 
 fn draw_stats(game: &Game) {
     let area = Rect::new(12.0, 150.0, 300.0, 566.0);
-    let back = Color::from_rgba(8, 18, 20, 235);
-    draw_rectangle(area.x, area.y, area.w, area.h, back);
+    round_rect(area, 12.0, fade(BASE, 0.93));
     for (row, line) in report(&[game.stats]).lines().enumerate() {
         let y = area.y + 24.0 + row as f32 * 19.5;
         let (name, values) = line.split_at(16);
@@ -372,14 +451,9 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
     let squash = 1.0 + p.hit_scale + if p.slide_timer > 0.0 { 0.12 } else { 0.0 };
     let radius = if p.keeper { PLAYER_R * 1.06 } else { PLAYER_R };
     let r = radius * squash;
-    let color = if p.flash_timer > 0.0 {
-        WHITE
-    } else {
-        role_color(p.role, p.side)
-    };
     let y = p.pos.y + bob;
     let mouse = cursor_on_pitch();
-    let hovering = idx < 4 && p.pos.distance(mouse) < PLAYER_R * 1.6;
+    let hovering = idx < 4 && selected < 10 && p.pos.distance(mouse) < PLAYER_R * 1.6;
     if hovering && idx != selected {
         draw_circle_lines(
             p.pos.x,
@@ -399,8 +473,14 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
         r + 1.,
         Color::from_rgba(5, 22, 18, 95),
     );
-    draw_legs(p, idx, vec2(p.pos.x, y), r, carrier == Some(idx));
-    draw_circle(p.pos.x, y, r, color);
+    let center = vec2(p.pos.x, y);
+    draw_behind(p, center, r);
+    draw_legs(p, idx, center, r, carrier == Some(idx));
+    let spinning = p.dribble_timer > 0.0;
+    draw_figure(p, center, r, dribble::body_turn(p), !spinning);
+    if p.side == Side::Home {
+        draw_circle_lines(p.pos.x, y, r, 2.5, home_color());
+    }
     if p.stun_timer > 0.0 {
         for star in 0..3 {
             let angle = time * 5.0 + star as f32 * std::f32::consts::TAU / 3.0;
@@ -410,38 +490,6 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
             );
             draw_circle(spot.x, spot.y, 2.6, Color::from_rgba(255, 226, 122, 255));
         }
-    }
-    draw_circle_lines(p.pos.x, y, r, 3.0, team_color(p.side));
-    draw_circle_lines(
-        p.pos.x,
-        y,
-        r - 2.0,
-        1.0,
-        Color::from_rgba(245, 250, 242, 190),
-    );
-    draw_circle(
-        p.pos.x - 4.,
-        y - 5.,
-        r * 0.27,
-        Color::from_rgba(255, 255, 255, 95),
-    );
-    let label = if p.keeper {
-        "GK".to_owned()
-    } else {
-        p.number.to_string()
-    };
-    // A skill move turns the body: the face slides round and the back shows the number.
-    let turn = dribble::body_turn(p);
-    let face = p.pos.x + turn.sin() * r * 0.62;
-    let eye = Color::from_rgba(25, 40, 39, 255);
-    let width = turn.cos();
-    if width > 0.05 {
-        draw_circle(face - 5.0 * width, y - 4.0, 2.2, eye);
-        draw_circle(face + 5.0 * width, y - 4.0, 2.2, eye);
-    }
-    if p.dribble_timer <= 0.0 || width < 0.0 {
-        let ink = Color::from_rgba(15, 32, 31, 255);
-        draw_centered(&label, p.pos.x, y + 12.0, 16.0, ink);
     }
     draw_skill_trail(p, vec2(p.pos.x, y));
     draw_upgrade_marks(p, vec2(p.pos.x, y), r);
@@ -480,55 +528,8 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
     }
 }
 
-fn draw_player_portrait(p: &Player, center: Vec2, radius: f32) {
-    let outline = team_color(p.side);
-    draw_line(
-        center.x - radius * 0.34,
-        center.y + radius * 0.48,
-        center.x - radius * 0.42,
-        center.y + radius * 0.90,
-        2.5,
-        Color::from_rgba(22, 31, 31, 245),
-    );
-    draw_line(
-        center.x + radius * 0.34,
-        center.y + radius * 0.48,
-        center.x + radius * 0.42,
-        center.y + radius * 0.90,
-        2.5,
-        Color::from_rgba(22, 31, 31, 245),
-    );
-    draw_circle(center.x, center.y, radius, role_color(p.role, p.side));
-    draw_circle_lines(center.x, center.y, radius, 2.5, outline);
-    draw_circle(
-        center.x - radius * 0.25,
-        center.y - radius * 0.22,
-        radius * 0.12,
-        WHITE,
-    );
-    draw_circle(
-        center.x + radius * 0.25,
-        center.y - radius * 0.22,
-        radius * 0.12,
-        WHITE,
-    );
-    draw_circle(
-        center.x - radius * 0.25,
-        center.y - radius * 0.22,
-        radius * 0.055,
-        DARKGRAY,
-    );
-    draw_circle(
-        center.x + radius * 0.25,
-        center.y - radius * 0.22,
-        radius * 0.055,
-        DARKGRAY,
-    );
-    draw_upgrade_marks(p, center, radius);
-}
-
 /// An ability with its progress toward evolving.
-fn ability_line(p: &Player, ability: Ability) -> String {
+pub(super) fn ability_line(p: &Player, ability: Ability) -> String {
     let title = title_of(ability);
     match evolution(ability).filter(|e| !p.has(e.into)) {
         Some(goal) => {
@@ -540,7 +541,7 @@ fn ability_line(p: &Player, ability: Ability) -> String {
     }
 }
 
-fn quality_color(quality: u8) -> Color {
+pub(super) fn quality_color(quality: u8) -> Color {
     match quality {
         1 => Color::from_rgba(188, 206, 198, 255),
         2 => Color::from_rgba(112, 190, 255, 255),
@@ -562,18 +563,20 @@ fn draw_ability_tooltip(game: &Game) {
         return;
     };
     let lines: Vec<String> = p.abilities.iter().map(|a| ability_line(p, *a)).collect();
-    let height = 42.0 + 24.0 * lines.len() as f32;
+    let height = 60.0 + 24.0 * lines.len() as f32;
     let x = (p.pos.x + 30.0).min(W - 250.0);
-    let y = (p.pos.y - height - 10.0).max(80.0);
-    draw_rectangle(x, y, 240.0, height, Color::from_rgba(8, 18, 20, 235));
-    draw_rectangle_lines(x, y, 240.0, height, 3.0, team_color(p.side));
-    draw_text(p.name, x + 12.0, y + 26.0, 22.0, team_color(p.side));
+    let y = (p.pos.y - height - 10.0).max(40.0);
+    let area = Rect::new(x, y, 240.0, height);
+    round_rect(area, 10.0, fade(PANEL, 0.96));
+    round_line(area, 10.0, 1.0, LINE);
+    draw_text(p.name, x + 12.0, y + 26.0, 22.0, side_color(game, p.side));
+    draw_text(archetype(p.role).name, x + 12.0, y + 46.0, 17.0, SOFT);
     for (row, line) in lines.iter().enumerate() {
-        draw_text(line, x + 12.0, y + 51.0 + row as f32 * 24.0, 19.0, WHITE);
+        draw_text(line, x + 12.0, y + 69.0 + row as f32 * 24.0, 19.0, WHITE);
     }
 }
 
-fn draw_ball(pos: Vec2) {
+pub(super) fn draw_ball(pos: Vec2) {
     let shadow = Color::from_rgba(7, 22, 18, 95);
     draw_circle(pos.x + 1., pos.y + 2., BALL_R + 1., shadow);
     let leather = Color::from_rgba(246, 248, 230, 255);
@@ -587,82 +590,99 @@ fn draw_decoys(game: &Game) {
     for decoy in &game.decoys {
         let p = &game.players[decoy.player];
         let fade = (decoy.life / DECOY_LIFE).clamp(0.0, 1.0) * 0.75;
-        let mut color = role_color(p.role, p.side);
-        color.a = fade;
-        draw_circle(decoy.pos.x, decoy.pos.y, PLAYER_R, color);
-        color = team_color(p.side);
-        color.a = fade;
-        draw_circle_lines(decoy.pos.x, decoy.pos.y, PLAYER_R, 3.0, color);
+        let ghost = Color::new(1.0, 1.0, 1.0, fade);
+        let tint = if p.kit == 0 {
+            role_color(p.role)
+        } else {
+            WHITE
+        };
+        let tint = Color { a: fade, ..tint };
+        draw_layer(p.kit, Layer::Behind, decoy.pos, PLAYER_R, ghost);
+        draw_layer(p.kit, Layer::Body, decoy.pos, PLAYER_R, tint);
+        draw_layer(p.kit, Layer::Front, decoy.pos, PLAYER_R, ghost);
     }
 }
 
-fn draw_hud(game: &Game, w: f32) {
-    let x = w * 0.5;
-    let soft = Color::from_rgba(200, 220, 210, 255);
-    draw_rectangle(x - 215., 6., 430., 66., Color::from_rgba(12, 24, 27, 235));
-    draw_text("HOME", x - 200., 48., 24., team_color(Side::Home));
-    let away = x + 200. - text_width("AWAY", 24.);
-    draw_text("AWAY", away, 48., 24., team_color(Side::Away));
-    let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    draw_centered(&score, x, 42., 38., WHITE);
-    let clock = if game.overtime {
-        "SUDDEN DEATH".to_owned()
+// A team name in its colour, shrunk if it would run into the score.
+fn draw_team_name(name: &str, x: f32, right: bool, color: Color) {
+    let size = 21.0 * (156.0 / text_width(name, 21.0)).min(1.0);
+    if right {
+        draw_right(name, x, 26.0, size, color);
     } else {
-        let left = game.time_left.max(0.) as u32;
-        format!("{}:{:02}", left / 60, left % 60)
+        draw_text(name, x, 26.0, size, color);
+    }
+}
+
+// Everything sits in the strip above the pitch, so nobody ever plays underneath it.
+fn draw_hud(game: &Game) {
+    let x = W * 0.5;
+    let strip = |x: f32, width: f32| {
+        round_rect(Rect::new(x, 2.0, width, 30.0), 8.0, fade(BASE, 0.93));
     };
-    let line = format!("Match {}/{RUN_LENGTH}   {clock}", game.stage);
-    draw_centered(&line, x, 65., 18., Color::from_rgba(255, 224, 140, 255));
+    strip(x - 238.0, 476.0);
+    draw_portrait(&game.players[0], vec2(x - 220.0, 17.0), 10.0);
+    draw_portrait(&game.players[5], vec2(x + 216.0, 18.0), 10.0);
+    let away = game.opponent();
+    draw_team_name("Your five", x - 200.0, false, home_color());
+    draw_team_name(away.name, x + 192.0, true, away.color);
+    let score = format!("{} - {}", game.score[0], game.score[1]);
+    draw_centered(&score, x, 27.0, 28.0, TEXT);
+    let left = game.time_left.max(0.) as u32;
+    let (clock, color) = if game.overtime {
+        ("Next goal wins".to_owned(), ACCENT)
+    } else {
+        let color = if left < 15 { ACCENT } else { TEXT };
+        (format!("{}:{:02}", left / 60, left % 60), color)
+    };
+    let width = text_width(&clock, 21.0) + 24.0;
+    strip(x - 246.0 - width, width);
+    draw_right(&clock, x - 258.0, 24.0, 21.0, color);
 
     let p = &game.players[game.selected];
-    let (px, py) = (12., 80.);
-    let panel = 62.0 + 23.0 * p.abilities.len() as f32;
-    draw_rectangle(px, py, 236., panel, Color::from_rgba(12, 24, 27, 215));
-    draw_text(p.name, px + 12., py + 28., 25., role_color(p.role, p.side));
-    draw_rectangle(
-        px + 12.,
-        py + 40.,
-        212.,
-        10.,
-        Color::from_rgba(50, 66, 64, 255),
-    );
+    strip(8.0, 220.0);
+    draw_text(p.name, 20.0, 24.0, 21.0, role_color(p.role));
     let stamina = p.stamina_now / 100.0;
-    let bar = if stamina > 0.3 {
-        Color::from_rgba(134, 224, 142, 255)
-    } else {
-        Color::from_rgba(255, 128, 100, 255)
-    };
-    draw_rectangle(px + 12., py + 40., 212. * stamina, 10., bar);
-    for (row, ability) in p.abilities.iter().enumerate() {
-        let y = py + 73.0 + row as f32 * 23.0;
-        let line = ability_line(p, *ability);
-        draw_text(&line, px + 12.0, y, 19.0, quality_color(3));
+    let bar = if stamina > 0.3 { GOOD } else { ui::BAD };
+    let after = 32.0 + text_width(p.name, 21.0);
+    ui::meter(after, 14.0, 216.0 - after, stamina, bar);
+    // Their abilities hang below it, out of the way when play comes near.
+    let height = 14.0 + 23.0 * p.abilities.len() as f32;
+    let near = |at: Vec2| at.x < 290.0 && at.y < 70.0 + height;
+    if !p.abilities.is_empty() && !near(p.pos) && !near(game.ball.pos) {
+        round_rect(Rect::new(8.0, 38.0, 220.0, height), 8.0, fade(BASE, 0.80));
+        for (row, ability) in p.abilities.iter().enumerate() {
+            let y = 61.0 + row as f32 * 23.0;
+            draw_text(&ability_line(p, *ability), 20.0, y, 19.0, quality_color(3));
+        }
     }
 
-    let formation = ["Balanced", "Wide", "Attacking"][game.formation];
+    let formation = FORMATIONS[game.formations[0]].name;
     let switch_mode = match game.quick_switch_mode {
         QuickSwitchMode::Ball => "near ball",
         QuickSwitchMode::Cursor => "near cursor",
     };
     let mouse = cursor_on_pitch();
-    for (area, text) in [
-        (formation_button(), format!("Z/X  {formation}")),
-        (switch_button(), format!("E  Switch {switch_mode}")),
+    for (area, key, text) in [
+        (formation_button(), "Z/X", formation.to_owned()),
+        (switch_button(), "E", format!("Switch {switch_mode}")),
     ] {
         draw_button_panel(area, mouse);
-        draw_text(&text, area.x + 10.0, area.y + 20.0, 18.0, WHITE);
+        draw_text(key, area.x + 10.0, area.y + 20.0, 17.0, MUTED);
+        draw_right(&text, area.x + area.w - 10.0, area.y + 20.0, 17.0, TEXT);
     }
-
+    if !game.settings.hints {
+        return;
+    }
     // What the mouse does right now, instead of every control at once.
     let help = if game.ball.carrier == Some(game.selected) {
-        "LEFT CLICK: point at the goal to shoot, anywhere else to pass there     HOLD SPACE: high pass     RIGHT CLICK: skill move"
+        "Left click: point at the goal to shoot, anywhere else to pass there      Hold Space: high pass      Right click: skill move"
     } else if teammate_has_ball(game) {
-        "LEFT CLICK a spot to ask for the ball there     E: take over the player with the ball"
+        "Left click a spot to ask for the ball there      E: take over the player with the ball"
     } else {
-        "HOLD RIGHT CLICK, then let go: power tackle     E: switch player     SHIFT: sprint"
+        "Hold right click, then let go: power tackle      E: switch player      Shift: sprint"
     };
-    draw_rectangle(0., H - 34., w, 34., Color::from_rgba(8, 20, 22, 215));
-    draw_centered(help, x, H - 11., 20., soft);
+    draw_rectangle(0., H - 34., W, 34., fade(BASE, 0.88));
+    draw_centered(help, x, H - 11., 20., SOFT);
 }
 
 fn draw_arrow(from: Vec2, to: Vec2, width: f32, head: f32, color: Color) {
@@ -726,7 +746,7 @@ fn draw_aim(game: &Game) {
         let glow = Color::new(1.0, 0.9, 0.5, 0.30);
         draw_rectangle(W - 32.0, H * 0.35, 30.0, H * 0.30, glow);
         draw_path(from, kick.to, kick.bow, 3.0 + 3.0 * charge, color);
-        draw_label("SHOOT", kick.to.x - 60.0, kick.to.y - 26.0, 22.0, color);
+        draw_label("Shoot", kick.to.x - 60.0, kick.to.y - 26.0, 22.0, color);
         draw_charge_bar(from, charge, color);
         return;
     };
@@ -746,14 +766,14 @@ fn draw_aim(game: &Game) {
     } else {
         draw_path(from, end, kick.bow, 4.5, color);
     }
-    let name = r.name.to_uppercase();
+    let name = r.name;
     if kick.through {
-        let label = format!("{name} RUNS HERE");
+        let label = format!("{name} runs here");
         draw_label(&label, kick.to.x, kick.to.y - 28.0, 20.0, color);
     } else {
         let label = format!(
-            "{} TO {name}",
-            if kick.aerial { "HIGH PASS" } else { "PASS" }
+            "{} to {name}",
+            if kick.aerial { "High pass" } else { "Pass" }
         );
         draw_label(&label, r.pos.x, r.pos.y - 44.0, 20.0, color);
     }
@@ -795,10 +815,10 @@ fn draw_call(game: &Game) {
     let pulse = 16.0 + (get_time() as f32 * 8.0).sin() * 4.0;
     draw_circle_lines(call.point.x, call.point.y, pulse, 3.5, color);
     draw_dashes(game.ball.pos, call.point, color);
-    draw_label("PASS HERE", call.point.x, call.point.y - 28.0, 20.0, color);
+    draw_label("Pass here", call.point.x, call.point.y - 28.0, 20.0, color);
 }
 
-fn draw_effects(game: &Game) {
+pub(super) fn draw_effects(game: &Game) {
     for particle in &game.particles {
         let alpha = (particle.life / particle.duration).clamp(0.0, 1.0);
         let mut color = particle.color;
@@ -825,7 +845,7 @@ fn draw_effects(game: &Game) {
         let pop = (1.0 + (1.0 - progress * 3.0).clamp(0.0, 1.0) * 0.25) * rarity_scale;
         let size = (21.0 * pop).clamp(16.0, 38.0);
         let width = text_width(&popup.text, size);
-        let x = popup.pos.x - width * 0.5;
+        let x = (popup.pos.x - width * 0.5).clamp(4.0, W - width - 4.0);
         let mut y = popup.pos.y;
         for _ in 0..8 {
             let overlaps = occupied.iter().any(|(left, top, right, bottom)| {
@@ -871,314 +891,61 @@ fn draw_effects(game: &Game) {
     }
 }
 
-fn draw_toast(game: &Game, w: f32, h: f32) {
+fn draw_toast(game: &Game) {
     if game.message_time <= 0. {
         return;
     }
     let width = text_width(&game.message, 24.) + 40.;
-    let plate = Color::from_rgba(12, 24, 27, 240);
-    draw_rectangle(w * 0.5 - width * 0.5, h - 86., width, 42., plate);
-    draw_centered(&game.message, w * 0.5, h - 57., 24., WHITE);
+    let plate = Rect::new((W - width) * 0.5, H - 86.0, width, 42.0);
+    round_rect(plate, 10.0, fade(BASE, 0.94));
+    draw_centered(&game.message, W * 0.5, H - 57., 24., TEXT);
 }
 
-fn stat_list(p: &Player) -> [(&'static str, f32); 10] {
-    let s = &p.stats;
-    if p.keeper {
+/// The ten stats this kind of player uses.
+pub(super) fn stat_list(p: &Player) -> [(UpgradeStat, &'static str, f32); 10] {
+    use UpgradeStat::*;
+    let mut stats = p.stats;
+    let list = if p.keeper {
         [
-            ("Dive", s.dive),
-            ("Hands", s.hands),
-            ("Height", s.height),
-            ("Agility", s.agility),
-            ("Reaction", s.reaction),
-            ("Pass", s.pass),
-            ("Tackle", s.tackle),
-            ("Stamina", s.stamina),
-            ("Vision", s.vision),
-            ("IQ", s.iq),
+            Dive, Hands, Height, Agility, Reaction, Pass, Tackle, Stamina, Vision, Iq,
         ]
     } else {
         [
-            ("Shot", s.shot),
-            ("Dribble", s.dribble),
-            ("Pass", s.pass),
-            ("Speed", s.speed),
-            ("Stamina", s.stamina),
-            ("Tackle", s.tackle),
-            ("Physique", s.physique),
-            ("Vision", s.vision),
-            ("IQ", s.iq),
-            ("Calm", s.composure),
+            Shot, Composure, Dribble, Speed, Stamina, Pass, Vision, Iq, Tackle, Physique,
         ]
-    }
-}
-
-fn overlay() {
-    draw_rectangle(
-        -W * 4.0,
-        -H * 4.0,
-        W * 9.0,
-        H * 9.0,
-        Color::from_rgba(6, 14, 17, 218),
-    );
-}
-
-fn draw_player_pick(game: &Game, w: f32, h: f32) {
-    overlay();
-    let green = Color::from_rgba(205, 255, 155, 255);
-    let soft = Color::from_rgba(215, 230, 224, 255);
-    let (title, help) = if game.win_pick {
-        ("MATCH WON!", "Better cards for winning. Who gets one?")
-    } else {
-        ("GOAL!", "Who gets the upgrade?")
     };
-    draw_centered(title, w * 0.5, h * 0.13, 58.0, green);
-    draw_centered(help, w * 0.5, h * 0.19, 28.0, soft);
-    let mouse = cursor_on_pitch();
-    for (i, p) in game.players.iter().take(5).enumerate() {
-        let card = player_card(i);
-        let Rect { x, y, w: cw, h: ch } = card;
-        let hover = card.contains(mouse);
-        let (fill, edge) = if hover {
-            (Color::from_rgba(39, 65, 54, 255), WHITE)
-        } else {
-            (
-                Color::from_rgba(22, 39, 40, 255),
-                role_color(p.role, p.side),
-            )
-        };
-        draw_rectangle(x, y, cw, ch, fill);
-        draw_rectangle_lines(x, y, cw, ch, if hover { 7.0 } else { 4.0 }, edge);
-        let center = x + cw * 0.5;
-        draw_player_portrait(p, vec2(center, y + 48.), 30.);
-        draw_centered(p.name, center, y + 114., 29., WHITE);
-        for (n, (name, value)) in stat_list(p).into_iter().enumerate() {
-            let left = x + 14. + (n / 5) as f32 * 102.;
-            let row = y + 146. + (n % 5) as f32 * 25.;
-            draw_text(name, left, row, 18., soft);
-            let value = format!("{value:.0}");
-            let right = left + 94. - text_width(&value, 20.);
-            draw_text(&value, right, row, 20., WHITE);
-        }
-        for (row, ability) in p.abilities.iter().take(6).enumerate() {
-            let y = y + 282. + row as f32 * 24.;
-            draw_centered(&ability_line(p, *ability), center, y, 20., quality_color(3));
-        }
-    }
-    let foot = "Upgrades stay with this player for the whole run.";
-    draw_centered(foot, w * 0.5, h * 0.87, 22., soft);
+    list.map(|stat| (stat, stat.name(), *stats.get_mut(stat)))
 }
 
-fn wrapped(text: &str, width: f32, size: f32) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let longer = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && text_width(&longer, size) > width {
-            out.push(std::mem::replace(&mut line, word.to_owned()));
-        } else {
-            line = longer;
-        }
-    }
-    if !line.is_empty() {
-        out.push(line);
-    }
-    out
-}
-
-fn draw_upgrade_pick(game: &Game, w: f32, h: f32) {
-    overlay();
-    let soft = Color::from_rgba(222, 236, 228, 255);
-    let p = &game.players[game.pending_target.unwrap_or(0)];
-    let title = format!("UPGRADE YOUR {}", p.name.to_uppercase());
-    let green = Color::from_rgba(205, 255, 155, 255);
-    draw_centered(&title, w * 0.5, h * 0.13, 50.0, green);
-    draw_centered("Pick one card", w * 0.5, h * 0.19, 28.0, soft);
-    let mouse = cursor_on_pitch();
-    for (i, card) in game.cards.iter().enumerate() {
-        let area = upgrade_card(i);
-        let Rect { x, y, w: cw, h: ch } = area;
-        let hover = area.contains(mouse);
-        let color = quality_color(card.quality);
-        let fill = if hover {
-            Color::from_rgba(42, 68, 58, 255)
-        } else {
-            Color::from_rgba(20, 36, 38, 255)
-        };
-        draw_rectangle(x, y, cw, ch, fill);
-        draw_rectangle(x, y, cw, 48.0, color);
-        let edge = if hover { WHITE } else { color };
-        draw_rectangle_lines(x, y, cw, ch, if hover { 9.0 } else { 5.0 }, edge);
-        let ink = Color::from_rgba(14, 24, 28, 255);
-        let quality = format!("QUALITY {}", card.quality);
-        draw_text(&quality, x + 20., y + 34., 26., ink);
-        for pip in 0..card.quality {
-            draw_circle(x + cw - 26. - pip as f32 * 22., y + 25., 7., ink);
-        }
-        draw_text(card.title, x + 20., y + 96., 38., WHITE);
-        draw_rectangle(x + 20., y + 108., 70., 5., upgrade_color(card.stat));
-        let mut row = y + 148.;
-        let price = Color::from_rgba(255, 146, 134, 255);
-        for (text, color) in [(card.detail, soft), (card.drawback, price)] {
-            for line in wrapped(text, cw - 40., 25.) {
-                draw_text(&line, x + 20., row, 25., color);
-                row += 31.;
-            }
-            row += 8.;
-        }
-        if let Some(next) = card.ability.and_then(evolution) {
-            let gold = quality_color(4);
-            draw_text("EVOLVES IF YOU", x + 20., y + ch - 46., 18., gold);
-            draw_text(next.task, x + 20., y + ch - 20., 22., gold);
-        }
-    }
-    let foot = if game.win_pick {
-        "Next: a stronger team."
-    } else {
-        "Then play goes on."
-    };
-    draw_centered(foot, w * 0.5, h * 0.87, 22., soft);
-}
-
-fn draw_finish(game: &Game, w: f32, h: f32) {
-    overlay();
-    let won = game.winner == Some(Side::Home);
-    let (title, color, prompt) = if won {
-        (
-            "RUN COMPLETE",
-            Color::from_rgba(205, 255, 155, 255),
-            format!("You won all {RUN_LENGTH} matches!"),
-        )
-    } else {
-        (
-            "RUN OVER",
-            Color::from_rgba(255, 164, 160, 255),
-            format!("You lost in match {} of {RUN_LENGTH}.", game.stage),
-        )
-    };
-    draw_centered(title, w * 0.5, h * 0.36, 76., color);
-    let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    draw_centered(&score, w * 0.5, h * 0.47, 54., WHITE);
-    draw_centered(&prompt, w * 0.5, h * 0.58, 30., WHITE);
-    let button = restart_button();
-    let fill = if button.contains(cursor_on_pitch()) {
-        Color::from_rgba(206, 255, 155, 255)
-    } else {
-        Color::from_rgba(147, 205, 112, 255)
-    };
-    draw_rectangle(button.x, button.y, button.w, button.h, fill);
-    let ink = Color::from_rgba(19, 35, 24, 255);
-    draw_centered("NEW RUN", w * 0.5, button.y + 43.0, 32.0, ink);
-}
-
-fn draw_goal_celebration(game: &Game, w: f32, h: f32) {
-    overlay();
-    let scorer = game.kick_side.other();
-    let ours = scorer == Side::Home;
-    let titles = if ours {
-        ["GOOOOAL!", "ABSOLUTE SCENES!", "THE NET IS STILL SHAKING!"]
-    } else {
-        ["THEY SCORED", "NOT AGAIN", "THAT ONE HURT"]
-    };
-    let title = titles[(game.score[scorer.idx()] as usize - 1) % 3];
-    let pulse = 1.0 + (get_time() as f32 * 7.0).sin().abs() * 0.07;
-    let gold = Color::from_rgba(255, 239, 164, 255);
-    draw_centered(title, w * 0.5, h * 0.39, 68.0 * pulse, gold);
-    let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    draw_centered(&score, w * 0.5, h * 0.50, 48.0, WHITE);
-    let line = if ours {
-        "Upgrade time!"
-    } else {
-        "No upgrade for conceding. Go and get it back."
-    };
-    draw_centered(line, w * 0.5, h * 0.58, 28.0, WHITE);
-    draw_effects(game);
-}
-
-pub(super) fn handle_phase_click(game: &mut Game) -> bool {
-    if !is_mouse_button_pressed(MouseButton::Left) {
-        return false;
-    }
-    let cursor = cursor_on_pitch();
-    match game.phase {
-        Phase::ChoosePlayer => {
-            for i in 0..5 {
-                if player_card(i).contains(cursor) {
-                    upgrade_target(game, i);
-                    return true;
-                }
-            }
-        }
-        Phase::GoalCelebration => {}
-        Phase::ChooseUpgrade => {
-            for i in 0..game.cards.len() {
-                if upgrade_card(i).contains(cursor) {
-                    let upgrade = game.cards[i];
-                    if let Some(target) = game.pending_target {
-                        upgrade_apply(&mut game.players[target], upgrade);
-                        game.selected = target.min(3);
-                        let side = game.kick_side;
-                        let name = game.players[target].name;
-                        if game.win_pick {
-                            next_match(game);
-                        } else {
-                            game.phase = Phase::Playing;
-                            game.reset_kickoff(side);
-                            game.toast(&format!("{} learned {}!", name, upgrade.title));
-                        }
-                    }
-                    return true;
-                }
-            }
-        }
-        Phase::Finished => {
-            if restart_button().contains(cursor) {
-                *game = Game::new();
-                game.reset_kickoff(Side::Home);
-                return true;
-            }
-        }
-        Phase::Playing => {}
-    }
-    false
-}
-
-pub(super) fn draw_game(game: &Game) {
-    let (w, h) = (W, H);
-    draw_pitch(w, h);
-    draw_text(
-        super::version::GAME_VERSION,
-        18.0,
-        25.0,
-        13.0,
-        Color::from_rgba(217, 236, 217, 220),
-    );
+/// The pitch, the players and the ball, without any interface on top.
+pub(super) fn draw_pitch_and_players(game: &Game) {
+    draw_pitch(W, H);
     draw_decoys(game);
-    for (i, p) in game.players.iter().enumerate() {
-        draw_player(p, i, game.selected, game.ball.carrier);
+    // Whoever stands lower on the screen is in front, so hair and arms overlap well.
+    let mut order: Vec<usize> = (0..game.players.len()).collect();
+    order.sort_by(|a, b| game.players[*a].pos.y.total_cmp(&game.players[*b].pos.y));
+    let selected = if game.autoplay {
+        usize::MAX
+    } else {
+        game.selected
+    };
+    for i in order {
+        draw_player(&game.players[i], i, selected, game.ball.carrier);
     }
-    if game.possession_grace > 0.0 {
-        if let Some(i) = game.grace_carrier {
-            let player = &game.players[i];
-            let pulse = 1.0 + (get_time() as f32 * 11.0).sin().abs() * 0.08;
-            let alpha = (game.possession_grace / 0.72).clamp(0.25, 1.0);
-            let color = Color::from_rgba(188, 252, 255, (alpha * 220.0) as u8);
-            draw_circle_lines(
-                player.pos.x,
-                player.pos.y,
-                (PLAYER_R + 11.0) * pulse,
-                2.5,
-                color,
-            );
-        }
-    }
-    if game.possession_note_timer > 0.0 {
-        let ours = game.ball.last_side == Side::Home;
-        let color = team_color(if ours { Side::Home } else { Side::Away });
-        draw_label(&game.possession_note, w * 0.5, 104.0, 26.0, color);
+    if game.possession_grace > 0.0
+        && let Some(i) = game.grace_carrier
+    {
+        let player = &game.players[i];
+        let pulse = 1.0 + (get_time() as f32 * 11.0).sin().abs() * 0.08;
+        let alpha = (game.possession_grace / 0.72).clamp(0.25, 1.0);
+        let color = Color::from_rgba(188, 252, 255, (alpha * 220.0) as u8);
+        draw_circle_lines(
+            player.pos.x,
+            player.pos.y,
+            (PLAYER_R + 11.0) * pulse,
+            2.5,
+            color,
+        );
     }
     // A cross rises off its shadow and comes down again.
     let height = game.ball.flying().map_or(0.0, |s| {
@@ -1199,30 +966,27 @@ pub(super) fn draw_game(game: &Game) {
     if let Some(fake) = &game.fake_ball {
         draw_ball(fake.pos);
     }
+}
+
+pub(super) fn draw_game(game: &Game) {
+    draw_pitch_and_players(game);
     if game.match_speed < 1.0 {
-        draw_rectangle(0.0, 0.0, w, h, Color::from_rgba(60, 90, 170, 45));
+        draw_rectangle(0.0, 0.0, W, H, Color::from_rgba(60, 90, 170, 45));
     }
-    draw_hud(game, w);
+    if game.phase != Phase::Playing || game.paused {
+        return;
+    }
+    draw_hud(game);
+    if game.possession_note_timer > 0.0 {
+        let color = side_color(game, game.ball.last_side);
+        draw_label(&game.possession_note, W * 0.5, 66.0, 26.0, color);
+    }
     draw_aim(game);
-    draw_toast(game, w, h);
-    if game.phase != Phase::GoalCelebration {
-        draw_effects(game);
-        draw_pressure_bar(game);
-        draw_ability_tooltip(game);
-    }
+    draw_toast(game);
+    draw_effects(game);
+    draw_pressure_bar(game);
+    draw_ability_tooltip(game);
     if game.show_stats {
         draw_stats(game);
-    }
-    if game.paused {
-        overlay();
-        draw_centered("PAUSED", w * 0.5, h * 0.47, 72., WHITE);
-        draw_centered("Press P to go on", w * 0.5, h * 0.54, 28., WHITE);
-    }
-    match game.phase {
-        Phase::Playing => {}
-        Phase::GoalCelebration => draw_goal_celebration(game, w, h),
-        Phase::ChoosePlayer => draw_player_pick(game, w, h),
-        Phase::ChooseUpgrade => draw_upgrade_pick(game, w, h),
-        Phase::Finished => draw_finish(game, w, h),
     }
 }

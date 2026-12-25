@@ -1,13 +1,22 @@
 mod abilities;
 mod ai;
+mod app;
 mod controls;
 mod diagnostics;
 mod dribble;
 mod duel;
 mod gameplay;
 mod keeper;
+mod menu;
 mod passing;
+mod record;
 mod render;
+mod results;
+mod settings;
+mod squad;
+mod team_sheet;
+mod teams;
+mod ui;
 mod upgrades;
 mod version;
 
@@ -37,11 +46,12 @@ fn cursor_on_pitch() -> Vec2 {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: format!("{}  |  First Kick", version::GAME_VERSION),
+        window_title: format!("First Kick  |  {}", version::GAME_VERSION),
         window_width: W as i32,
         window_height: H as i32,
         window_resizable: true,
         high_dpi: true,
+        sample_count: 4,
         ..Default::default()
     }
 }
@@ -69,16 +79,21 @@ impl Side {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Phase {
+    // Choosing the line-up before a match.
+    TeamSheet,
     Playing,
     GoalCelebration,
     ChoosePlayer,
     ChooseUpgrade,
-    Finished,
+    // The result of one match.
+    FullTime,
+    // The run is over: what everyone did in it.
+    Summary,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PlayerRole {
     Striker,
     Playmaker,
@@ -120,7 +135,7 @@ struct Stats {
 }
 
 impl Stats {
-    fn field() -> Self {
+    const fn field() -> Self {
         Self {
             shot: 5.,
             dribble: 5.,
@@ -139,7 +154,7 @@ impl Stats {
             reaction: 1.,
         }
     }
-    fn keeper() -> Self {
+    const fn keeper() -> Self {
         Self {
             shot: 1.,
             dribble: 1.,
@@ -156,6 +171,26 @@ impl Stats {
             height: 5.,
             agility: 5.,
             reaction: 5.,
+        }
+    }
+
+    fn get_mut(&mut self, stat: UpgradeStat) -> &mut f32 {
+        match stat {
+            UpgradeStat::Shot => &mut self.shot,
+            UpgradeStat::Dribble => &mut self.dribble,
+            UpgradeStat::Pass => &mut self.pass,
+            UpgradeStat::Tackle => &mut self.tackle,
+            UpgradeStat::Physique => &mut self.physique,
+            UpgradeStat::Speed => &mut self.speed,
+            UpgradeStat::Stamina => &mut self.stamina,
+            UpgradeStat::Vision => &mut self.vision,
+            UpgradeStat::Iq => &mut self.iq,
+            UpgradeStat::Composure => &mut self.composure,
+            UpgradeStat::Dive => &mut self.dive,
+            UpgradeStat::Hands => &mut self.hands,
+            UpgradeStat::Height => &mut self.height,
+            UpgradeStat::Agility => &mut self.agility,
+            UpgradeStat::Reaction => &mut self.reaction,
         }
     }
 }
@@ -205,7 +240,14 @@ struct Player {
     dive_dir: Vec2,
     dive_timer: f32,
     dive_cooldown: f32,
-    upgrade_marks: Vec<UpgradeStat>,
+    // Which look they wear: 0 is your own plain kit, then the six teams.
+    kit: usize,
+    // Upgrades picked in this run, in order.
+    cards: Vec<upgrades::Upgrade>,
+    items: squad::Slots,
+    // What they did in this match, and in the whole run.
+    record: record::Record,
+    run: record::Record,
     // Down after a missed slide or a lost duel.
     stun_timer: f32,
     // Chosen support position, kept for a moment so runs look deliberate.
@@ -227,22 +269,12 @@ struct Player {
 }
 
 impl Player {
-    fn new(name: &'static str, number: usize, side: Side, keeper: bool, stats: Stats) -> Self {
-        let role = if keeper {
-            PlayerRole::Keeper
-        } else {
-            match name {
-                "Striker" => PlayerRole::Striker,
-                "Playmaker" => PlayerRole::Playmaker,
-                "Winger" => PlayerRole::Winger,
-                _ => PlayerRole::Anchor,
-            }
-        };
+    fn new(name: &'static str, number: usize, side: Side, role: PlayerRole, stats: Stats) -> Self {
         Self {
             name,
             number,
             side,
-            keeper,
+            keeper: role == PlayerRole::Keeper,
             role,
             pos: Vec2::ZERO,
             move_target: None,
@@ -285,7 +317,11 @@ impl Player {
             dive_dir: Vec2::ZERO,
             dive_timer: 0.,
             dive_cooldown: 0.,
-            upgrade_marks: Vec::new(),
+            kit: 0,
+            cards: Vec::new(),
+            items: [None; squad::ITEM_SLOTS],
+            record: Default::default(),
+            run: Default::default(),
             stun_timer: 0.,
             run_target: Vec2::ZERO,
             run_timer: 0.,
@@ -349,6 +385,8 @@ struct Ball {
     curled: bool,
     through: bool,
     is_cross: bool,
+    // Kicked over everyone, even if it has landed since.
+    aerial: bool,
     // How far from the kick a high pass lands. Zero on the ground.
     flight: f32,
     // Where a knuckleball ends up after all its swerving.
@@ -394,6 +432,7 @@ impl Default for Ball {
             curled: false,
             through: false,
             is_cross: false,
+            aerial: false,
             flight: 0.,
             aim: Vec2::ZERO,
             called: false,
@@ -460,7 +499,7 @@ impl Kick {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum UpgradeStat {
     Shot,
     Dribble,
@@ -470,12 +509,35 @@ enum UpgradeStat {
     Speed,
     Stamina,
     Vision,
+    Iq,
     Composure,
     Dive,
     Hands,
     Height,
     Agility,
     Reaction,
+}
+
+impl UpgradeStat {
+    fn name(self) -> &'static str {
+        match self {
+            UpgradeStat::Shot => "Shot",
+            UpgradeStat::Dribble => "Dribble",
+            UpgradeStat::Pass => "Pass",
+            UpgradeStat::Tackle => "Tackle",
+            UpgradeStat::Physique => "Physique",
+            UpgradeStat::Speed => "Speed",
+            UpgradeStat::Stamina => "Stamina",
+            UpgradeStat::Vision => "Vision",
+            UpgradeStat::Iq => "IQ",
+            UpgradeStat::Composure => "Composure",
+            UpgradeStat::Dive => "Dive",
+            UpgradeStat::Hands => "Hands",
+            UpgradeStat::Height => "Height",
+            UpgradeStat::Agility => "Agility",
+            UpgradeStat::Reaction => "Reaction",
+        }
+    }
 }
 
 struct FloatingPhrase {
@@ -502,7 +564,8 @@ struct Game {
     players: Vec<Player>,
     ball: Ball,
     selected: usize,
-    formation: usize,
+    // Positions in `squad::FORMATIONS`, yours and theirs.
+    formations: [usize; 2],
     score: [u8; 2],
     time_left: f32,
     overtime: bool,
@@ -561,181 +624,52 @@ struct Game {
     match_speed: f32,
     decoys: Vec<abilities::Decoy>,
     fake_ball: Option<FakeBall>,
+    // Which of the six teams waits in each match.
+    fixtures: [usize; RUN_LENGTH],
+    // Final scores of the matches so far.
+    results: Vec<[u8; 2]>,
+    settings: settings::Settings,
+    // The last completed pass, until the other side has the ball.
+    last_pass: Option<LastPass>,
+    // Scorer and who set it up, for the celebration.
+    last_goal: Option<(usize, Option<usize>)>,
+    // The button is still down from a click on a menu, so the match ignores it.
+    mouse_busy: bool,
+}
+
+struct LastPass {
+    from: usize,
+    to: usize,
+    // A shot came from it, so it already counts as a key pass.
+    used: bool,
 }
 
 impl Game {
+    /// A plain match 1 with the usual five, for tests and measurements.
     fn new() -> Self {
-        let mut players = vec![
-            Player::new(
-                "Striker",
-                9,
-                Side::Home,
-                false,
-                Stats {
-                    shot: 7.,
-                    dribble: 6.,
-                    pass: 4.,
-                    speed: 6.,
-                    vision: 5.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Playmaker",
-                10,
-                Side::Home,
-                false,
-                Stats {
-                    shot: 4.,
-                    dribble: 6.,
-                    pass: 7.,
-                    speed: 6.,
-                    vision: 7.,
-                    iq: 7.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Winger",
-                7,
-                Side::Home,
-                false,
-                Stats {
-                    shot: 5.,
-                    dribble: 7.,
-                    pass: 5.,
-                    speed: 8.,
-                    stamina: 7.,
-                    vision: 6.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Anchor",
-                4,
-                Side::Home,
-                false,
-                Stats {
-                    shot: 3.,
-                    dribble: 4.,
-                    pass: 5.,
-                    tackle: 7.,
-                    physique: 7.,
-                    speed: 5.,
-                    stamina: 7.,
-                    iq: 7.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Keeper",
-                1,
-                Side::Home,
-                true,
-                Stats {
-                    dive: 6.,
-                    hands: 7.,
-                    pass: 5.,
-                    tackle: 3.,
-                    height: 7.,
-                    agility: 6.,
-                    stamina: 7.,
-                    vision: 6.,
-                    iq: 6.,
-                    reaction: 6.,
-                    ..Stats::keeper()
-                },
-            ),
-            Player::new(
-                "Striker",
-                9,
-                Side::Away,
-                false,
-                Stats {
-                    shot: 6.,
-                    dribble: 6.,
-                    pass: 4.,
-                    speed: 6.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Playmaker",
-                10,
-                Side::Away,
-                false,
-                Stats {
-                    shot: 4.,
-                    dribble: 6.,
-                    pass: 6.,
-                    speed: 6.,
-                    vision: 6.,
-                    iq: 6.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Winger",
-                7,
-                Side::Away,
-                false,
-                Stats {
-                    shot: 5.,
-                    dribble: 6.,
-                    pass: 5.,
-                    speed: 7.,
-                    stamina: 7.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Anchor",
-                4,
-                Side::Away,
-                false,
-                Stats {
-                    shot: 3.,
-                    dribble: 4.,
-                    pass: 5.,
-                    tackle: 6.,
-                    physique: 6.,
-                    speed: 5.,
-                    stamina: 7.,
-                    iq: 6.,
-                    ..Stats::field()
-                },
-            ),
-            Player::new(
-                "Keeper",
-                1,
-                Side::Away,
-                true,
-                Stats {
-                    dive: 6.,
-                    hands: 6.,
-                    pass: 5.,
-                    tackle: 3.,
-                    height: 6.,
-                    agility: 6.,
-                    stamina: 7.,
-                    vision: 6.,
-                    iq: 6.,
-                    reaction: 6.,
-                    ..Stats::keeper()
-                },
-            ),
-        ];
-        place_players(&mut players);
-        Self {
-            players,
+        let settings = settings::Settings::default();
+        let fixtures = std::array::from_fn(|i| i);
+        let mut game = Self::start(&squad::Loadout::default(), &settings, fixtures);
+        game.phase = Phase::Playing;
+        game
+    }
+
+    /// A new run, waiting on the team sheet before the first match.
+    fn start(
+        loadout: &squad::Loadout,
+        settings: &settings::Settings,
+        fixtures: [usize; RUN_LENGTH],
+    ) -> Self {
+        let mut game = Self {
+            players: loadout.players(),
             ball: Ball::default(),
             selected: 0,
-            formation: 0,
+            formations: [loadout.formation, 0],
             score: [0, 0],
             time_left: 180.,
             overtime: false,
             paused: false,
-            phase: Phase::Playing,
+            phase: Phase::TeamSheet,
             cards: Vec::new(),
             pending_target: None,
             aim: false,
@@ -749,8 +683,8 @@ impl Game {
             tackle_charge: None,
             popups: Vec::new(),
             particles: Vec::new(),
-            message: "Kick off! Move into space.".to_owned(),
-            message_time: 3.,
+            message: String::new(),
+            message_time: 0.,
             kick_side: Side::Home,
             winner: None,
             celebration_timer: 0.,
@@ -759,7 +693,11 @@ impl Game {
             grace_carrier: None,
             possession_note: String::new(),
             possession_note_timer: 0.,
-            quick_switch_mode: QuickSwitchMode::Ball,
+            quick_switch_mode: if settings.switch_to_cursor {
+                QuickSwitchMode::Cursor
+            } else {
+                QuickSwitchMode::Ball
+            },
             pressure: 0.,
             hold_time: 0.,
             corner_time: 0.,
@@ -775,7 +713,35 @@ impl Game {
             match_speed: 1.,
             decoys: Vec::new(),
             fake_ball: None,
-        }
+            fixtures,
+            results: Vec::new(),
+            settings: *settings,
+            last_pass: None,
+            last_goal: None,
+            mouse_busy: false,
+        };
+        teams::line_up(&mut game);
+        place_players(&mut game.players);
+        game
+    }
+
+    /// The team in the current match.
+    fn opponent(&self) -> &'static teams::Team {
+        &teams::TEAMS[self.fixtures[self.stage - 1]]
+    }
+
+    /// From the team sheet onto the pitch.
+    fn kick_off(&mut self) {
+        self.time_left = settings::LENGTHS[self.settings.length].1;
+        self.phase = Phase::Playing;
+        self.mouse_busy = true;
+        self.reset_kickoff(Side::Home);
+        self.toast(&format!("Kick off against {}", self.opponent().name));
+    }
+
+    /// A run that has begun and is not over.
+    fn in_progress(&self) -> bool {
+        self.phase != Phase::Summary && (self.phase != Phase::TeamSheet || self.stage > 1)
     }
 
     fn reset_kickoff(&mut self, side: Side) {
@@ -793,6 +759,7 @@ impl Game {
         };
         self.decoys.clear();
         self.fake_ball = None;
+        self.last_pass = None;
         self.aim = false;
         self.kick_side = side;
         self.receiver = None;
@@ -847,9 +814,12 @@ impl Game {
         let curled = bow.abs() > 0.02;
         let team = &mut self.stats.teams[p.side.idx()];
         if kick.shot {
+            p.record.shots += 1;
             team.shots += 1;
             team.central_shots += diagnostics::is_central(p.pos) as u32;
         } else {
+            p.record.passes += 1;
+            p.record.high += kick.aerial as u32;
             team.passes += 1;
             team.crosses += is_cross as u32;
             team.throughs += kick.through as u32;
@@ -867,6 +837,7 @@ impl Game {
             curled,
             through: kick.through,
             is_cross,
+            aerial: kick.aerial,
             aim: vec2(
                 kick.to.x,
                 kick.to
@@ -885,6 +856,9 @@ impl Game {
             ..Default::default()
         };
         let boosts = p.has(Ability::Puppeteer);
+        if kick.shot {
+            self.count_key_pass(i);
+        }
         if chaos {
             let side = if gen_range(0, 2) == 0 { 0.24 } else { -0.24 };
             self.fake_ball = Some(FakeBall {
@@ -903,16 +877,36 @@ impl Game {
         }
     }
 
-    // A pass has reached someone on `side`: count it for the passer.
-    fn settle_pass(&mut self, side: Side, from_teammate: bool) {
+    // The pass before this shot set it up.
+    fn count_key_pass(&mut self, shooter: usize) {
+        let last = self.last_pass.as_mut();
+        if let Some(pass) = last.filter(|p| p.to == shooter && !p.used) {
+            pass.used = true;
+            self.players[pass.from].record.key_passes += 1;
+        }
+    }
+
+    // A pass has reached `player`: count it for the passer, or as an interception.
+    fn settle_pass(&mut self, player: usize, from_teammate: bool) {
+        let side = self.players[player].side;
         let team = &mut self.stats.teams[self.ball.last_side.idx()];
         if side != self.ball.last_side {
             team.intercepted += 1;
+            self.players[player].record.interceptions += 1;
         } else if from_teammate {
             team.passes_done += 1;
             team.crosses_done += self.ball.is_cross as u32;
             team.throughs_done += self.ball.through as u32;
             if let Some(k) = self.ball.kicker {
+                let record = &mut self.players[k].record;
+                record.passes_done += 1;
+                record.high_done += self.ball.aerial as u32;
+                record.crosses_done += self.ball.is_cross as u32;
+                self.last_pass = Some(LastPass {
+                    from: k,
+                    to: player,
+                    used: false,
+                });
                 if self.ball.curled {
                     abilities::add_feat(self, k, Ability::Maestro);
                 }
@@ -949,6 +943,9 @@ impl Game {
         rarity: PhraseRarity,
         delay: f32,
     ) {
+        if rarity == PhraseRarity::Common && !self.settings.shouts {
+            return;
+        }
         if rarity == PhraseRarity::Common
             && self.popups.iter().any(|p| {
                 p.rarity == PhraseRarity::Common
@@ -989,7 +986,7 @@ impl Game {
         let side = self.players[player].side;
         let from_teammate = self.ball.last_side == side && self.ball.kicker != Some(player);
         if self.ball.carrier.is_none() && self.ball.aim_target.is_some() {
-            self.settle_pass(side, from_teammate);
+            self.settle_pass(player, from_teammate);
         }
         self.pressure = 0.0;
         self.hold_time = 0.0;
@@ -1015,11 +1012,12 @@ impl Game {
         self.possession_grace = 0.72;
         self.grace_carrier = Some(player);
         if old_side != side {
+            self.last_pass = None;
             self.stats.teams[old_side.idx()].turnovers += 1;
             self.possession_note = if side == Side::Home {
-                "BALL WON!"
+                "Ball won"
             } else {
-                "BALL LOST!"
+                "Ball lost"
             }
             .to_owned();
             self.possession_note_timer = 1.05;
@@ -1108,45 +1106,5 @@ fn main() {
         let count = args.get(2).and_then(|n| n.parse().ok()).unwrap_or(10);
         return diagnostics::run(count);
     }
-    macroquad::Window::from_config(window_conf(), play());
-}
-
-async fn play() {
-    macroquad::rand::srand(macroquad::miniquad::date::now() as u64);
-    let mut game = Game::new();
-    game.reset_kickoff(Side::Home);
-    loop {
-        let (window_w, window_h) = (screen_width(), screen_height());
-        // A minimised window reports about 1x1: hold the match until it is back.
-        if window_w < 200.0 || window_h < 200.0 {
-            next_frame().await;
-            continue;
-        }
-        let (scale, _) = fit_pitch(window_w, window_h);
-        set_camera(&Camera2D {
-            target: vec2(W, H) * 0.5,
-            zoom: vec2(2.0 * scale / window_w, 2.0 * scale / window_h),
-            ..Default::default()
-        });
-
-        // A gentler match tempo leaves room to read runs, passes, and the mouse aim cue.
-        let real_dt = get_frame_time().min(0.04) * 0.66;
-        if !render::handle_phase_click(&mut game) {
-            controls::handle_inputs(&mut game, real_dt);
-            game.match_speed = abilities::match_speed(&mut game, real_dt);
-            let dt = real_dt * game.match_speed;
-            let (movement, sprint) = controls::movement_input();
-            gameplay::update_game(&mut game, movement, sprint, dt);
-        }
-
-        if let Some(stats) = game.finished.take() {
-            diagnostics::save("played", &[stats]);
-        }
-        if is_key_pressed(KeyCode::F3) {
-            game.show_stats = !game.show_stats;
-        }
-
-        render::draw_game(&game);
-        next_frame().await;
-    }
+    macroquad::Window::from_config(window_conf(), app::play());
 }

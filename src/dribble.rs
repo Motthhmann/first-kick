@@ -98,6 +98,7 @@ pub(super) fn advance(game: &mut Game, i: usize, dt: f32) {
         if direction.dot(to_defender) < -6.0 {
             // Past them: they are wrong-footed for a moment.
             game.players[i].gates.remove(0);
+            game.players[i].record.dribbles += 1;
             let d = &mut game.players[defender];
             d.run_target = d.pos;
             d.run_timer = 0.38;

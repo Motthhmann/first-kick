@@ -1,0 +1,7 @@
+hair = sphere(1.13, segs=48) | cut(box(4,4,4,at=(0,0,-2.15))) | mat("hair", color=(0.13,0.11,0.17), roughness=0.4)
+def tail(x0,x1,x2,z2) = sweep(ellipse2d(0.22,0.12), bezier([(x0,0.1,0.55),(x1,0.1,0.10),(x2,0.05,z2)], segs=12), scales=[1.0,0.9,0.6,0.0], cap="round")
+l1 = tail(-0.92,-1.22,-1.18,-0.72) | mat("h1", color=(0.13,0.11,0.17), roughness=0.4)
+l2 = tail(-0.88,-1.10,-0.98,-0.88) | mat("h2", color=(0.55,0.08,0.18), roughness=0.4)
+r1 = tail(0.92,1.20,1.14,-0.58) | mat("h3", color=(0.13,0.11,0.17), roughness=0.4)
+spike1 = sweep(ellipse2d(0.20,0.12), bezier([(0.45,0,0.95),(0.75,0,1.25),(1.15,0,1.32)], segs=10), scales=[1.0,0.8,0.0], cap="round") | mat("h4", color=(0.13,0.11,0.17), roughness=0.4)
+spike2 = sweep(ellipse2d(0.18,0.12), bezier([(0.70,0,0.75),(1.05,0,0.95),(1.42,0,0.88)], segs=10), scales=[1.0,0.8,0.0], cap="round") | mat("h5", color=(0.13,0.11,0.17), roughness=0.4)
