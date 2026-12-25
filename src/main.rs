@@ -2,6 +2,7 @@ mod abilities;
 mod ai;
 mod controls;
 mod diagnostics;
+mod dribble;
 mod duel;
 mod gameplay;
 mod keeper;
@@ -182,8 +183,14 @@ struct Player {
     slide_dir: Vec2,
     slide_timer: f32,
     slide_cooldown: f32,
+    // How long the slide was charged, from 0 to 1.
+    slide_power: f32,
     dribble_dir: Vec2,
     dribble_timer: f32,
+    dribble_total: f32,
+    dribble_move: dribble::Move,
+    // Defenders still to go past, and on which side.
+    gates: Vec<(usize, f32)>,
     dribble_cooldown: f32,
     flash_timer: f32,
     hit_scale: f32,
@@ -258,8 +265,12 @@ impl Player {
             slide_dir: Vec2::ZERO,
             slide_timer: 0.,
             slide_cooldown: 0.,
+            slide_power: 0.,
             dribble_dir: Vec2::ZERO,
             dribble_timer: 0.,
+            dribble_total: 0.,
+            dribble_move: dribble::Move::Burst,
+            gates: Vec::new(),
             dribble_cooldown: 0.,
             flash_timer: 0.,
             hit_scale: 0.,
@@ -294,17 +305,17 @@ impl Player {
         1.4 - self.stats.stamina * 0.08
     }
 
-    // The most this player can curl a kick, in radians.
+    // The most this player can curl a kick, in radians. Zero without a curl upgrade.
     fn max_curl(&self, shot: bool) -> f32 {
         let degrees = if shot {
-            6.0 + self.stats.shot * 2.0 + self.shot_curve
+            self.shot_curve
         } else {
             let maestro = if self.has(Ability::Maestro) {
                 25.0
             } else {
                 0.0
             };
-            6.0 + self.stats.pass * 2.0 + self.pass_curve + maestro
+            self.pass_curve + maestro
         };
         degrees.min(60.0).to_radians()
     }
@@ -369,6 +380,11 @@ impl Default for Ball {
             banks: false,
         }
     }
+}
+
+struct Call {
+    point: Vec2,
+    life: f32,
 }
 
 struct FakeBall {
@@ -466,9 +482,16 @@ struct Game {
     pending_target: Option<usize>,
     aim: bool,
     charge: f32,
-    hover_candidate: Option<usize>,
-    hover_time: f32,
-    hovered_receiver: Option<usize>,
+    // Who the pass being aimed right now would go to.
+    receiver: Option<usize>,
+    // Where the player has asked a teammate to pass to.
+    call: Option<Call>,
+    // A pass is coming to the selected player, who runs to it alone until the
+    // movement keys change from what they were at the kick.
+    auto_run: Option<Vec2>,
+    last_movement: Vec2,
+    // How far the selected player has charged a slide, from 0 to 1.
+    tackle_charge: Option<f32>,
     popups: Vec<FloatingPhrase>,
     particles: Vec<Particle>,
     message: String,
@@ -487,6 +510,7 @@ struct Game {
     hold_time: f32,
     corner_time: f32,
     weights: [ai::Weights; 2],
+    skill: [ai::Skill; 2],
     // Both teams are played by the computer.
     autoplay: bool,
     stats: diagnostics::MatchStats,
@@ -682,9 +706,11 @@ impl Game {
             pending_target: None,
             aim: false,
             charge: 0.,
-            hover_candidate: None,
-            hover_time: 0.,
-            hovered_receiver: None,
+            receiver: None,
+            call: None,
+            auto_run: None,
+            last_movement: Vec2::ZERO,
+            tackle_charge: None,
             popups: Vec::new(),
             particles: Vec::new(),
             message: "Kick off! Move into space.".to_owned(),
@@ -702,6 +728,7 @@ impl Game {
             hold_time: 0.,
             corner_time: 0.,
             weights: [ai::Weights::default(); 2],
+            skill: [ai::Skill::teammates(), ai::Skill::opponents(1)],
             autoplay: false,
             stats: Default::default(),
             show_stats: false,
@@ -732,8 +759,10 @@ impl Game {
         self.fake_ball = None;
         self.aim = false;
         self.kick_side = side;
-        self.hover_candidate = None;
-        self.hovered_receiver = None;
+        self.receiver = None;
+        self.call = None;
+        self.auto_run = None;
+        self.tackle_charge = None;
         self.possession_grace = 0.0;
         self.grace_carrier = None;
         self.celebration_timer = 0.0;
@@ -817,6 +846,11 @@ impl Game {
         }
         if let Some(r) = kick.receiver.filter(|_| boosts) {
             self.players[r].free_sprint = 0.9;
+        }
+        let to_me = !self.autoplay && kick.receiver == Some(self.selected);
+        self.auto_run = to_me.then_some(self.last_movement);
+        if to_me {
+            self.call = None;
         }
     }
 
@@ -923,10 +957,15 @@ impl Game {
         self.ball.bend_to = None;
         self.ball.wobble = false;
         self.ball.aim_target = None;
+        self.auto_run = None;
+        if side == Side::Away || player == self.selected {
+            self.call = None;
+        }
         self.fake_ball = None;
         self.possession_grace = 0.72;
         self.grace_carrier = Some(player);
         if old_side != side {
+            self.stats.teams[old_side.idx()].turnovers += 1;
             self.possession_note = if side == Side::Home {
                 "BALL WON!"
             } else {
@@ -934,21 +973,6 @@ impl Game {
             }
             .to_owned();
             self.possession_note_timer = 1.05;
-            if side == Side::Home {
-                self.phrase(
-                    "OURS!",
-                    Some(player),
-                    self.players[player].pos,
-                    Color::from_rgba(196, 255, 174, 255),
-                );
-            } else {
-                self.phrase(
-                    "THEY'VE NICKED IT!",
-                    Some(player),
-                    self.players[player].pos,
-                    Color::from_rgba(255, 193, 183, 255),
-                );
-            }
             self.spark_burst(
                 self.players[player].pos,
                 if side == Side::Home {
@@ -1006,6 +1030,7 @@ fn place_players(players: &mut [Player]) {
         p.slide_timer = 0.;
         p.slide_cooldown = 0.;
         p.dribble_timer = 0.;
+        p.gates.clear();
         p.dribble_cooldown = 0.;
         p.flash_timer = 0.;
         p.hit_scale = 0.;

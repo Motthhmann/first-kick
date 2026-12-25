@@ -1,17 +1,18 @@
 //! Pressure and tackling. Defenders fill the carrier's pressure bar by staying
 //! close; a full bar loses the ball. A slide wins the ball only inside the
-//! tackle zone near the end of the bar, so every duel can be read on screen.
+//! tackle zone near the end of the bar. Charging the slide pushes the bar up first,
+//! so every duel can be read on screen.
 use super::*;
-use crate::abilities::{on_burst, on_duel};
-use crate::ai::{nrm, player_speed};
+use crate::abilities::on_duel;
+use crate::ai::nrm;
+use crate::dribble::Move;
 use macroquad::rand::gen_range;
 
 const FILL_PER_SECOND: f32 = 75.0;
 const DRAIN_PER_SECOND: f32 = 45.0;
 const EXTRA_DEFENDER_SHARE: [f32; 4] = [1.0, 0.5, 0.25, 0.1];
-// Match time runs at 0.66 speed, so this is one second for the player.
-const MISSED_SLIDE_STUN: f32 = 0.66;
-const BURST_COST: f32 = 18.0;
+// Match time runs at 0.66 speed, so this is just under half a second for the player.
+const MISSED_SLIDE_STUN: f32 = 0.30;
 
 pub(super) fn max_pressure(p: &Player) -> f32 {
     let size = 100.0 + (p.stats.physique - 5.0) * 8.0 + p.retention * 100.0;
@@ -63,10 +64,16 @@ pub(super) fn update_pressure(game: &mut Game, dt: f32) {
         game.pressure = (game.pressure - DRAIN_PER_SECOND * dt).max(0.0);
         return;
     };
+    // Weaker computer defenders press less effectively than the player does.
+    let effort = |i: usize| {
+        let human = !game.autoplay && i == game.selected;
+        let skill = game.skill[game.players[i].side.idx()].defence;
+        if human { 1.0 } else { 0.6 + 0.5 * skill }
+    };
     let fill: f32 = near
         .iter()
         .zip(EXTRA_DEFENDER_SHARE)
-        .map(|((i, distance), share)| fill_rate(&game.players[*i], *distance) * share)
+        .map(|((i, distance), share)| fill_rate(&game.players[*i], *distance) * share * effort(*i))
         .sum();
     let dribbling = (1.0 + (game.players[c].stats.dribble - 5.0) * 0.09).max(0.5);
     game.pressure += fill / dribbling * dt;
@@ -95,70 +102,30 @@ fn win_ball(game: &mut Game, winner: usize, loser: usize) {
     }
 }
 
-/// A short burst that shakes off part of the pressure. Costs stamina.
-pub(super) fn burst_dribble(game: &mut Game, i: usize, direction: Vec2) -> bool {
-    let relief = max_pressure(&game.players[i]) * 0.35;
-    let p = &mut game.players[i];
-    let cost = BURST_COST * if p.has(Ability::Phantom) { 2.0 } else { 1.0 };
-    if p.dribble_cooldown > 0.0 || p.stamina_now < cost {
-        return false;
-    }
-    p.stamina_now -= cost;
-    p.dribble_timer = 0.34;
-    p.dribble_cooldown = 0.82;
-    p.dribble_dir = direction;
-    game.pressure = (game.pressure - relief).max(0.0);
-    game.spark_burst(game.players[i].pos, Color::from_rgba(175, 242, 255, 230), 7);
-    on_burst(game, i, direction);
-    true
+/// How much pressure a slide adds when it reaches the carrier.
+pub(super) fn slide_hit(p: &Player, power: f32) -> f32 {
+    (24.0 + 40.0 * power) * (1.0 + (p.stats.tackle - 5.0) * 0.05)
 }
 
-/// Push the ball ahead and race for it. It suits fast players, and anyone who
-/// gets there first can take the ball.
-pub(super) fn knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
-    let p = &mut game.players[i];
-    if p.dribble_cooldown > 0.0 || p.stamina_now < BURST_COST {
-        return false;
-    }
-    p.stamina_now -= BURST_COST;
-    p.dribble_cooldown = 0.82;
-    p.kick_timer = 0.25;
-    p.facing = direction;
-    game.ball = Ball {
-        pos: p.pos + direction * (PLAYER_R + BALL_R + 2.0),
-        vel: direction * player_speed(p) * 1.95,
-        last_side: p.side,
-        kicker: Some(i),
-        kick_pos: p.pos,
-        ..Default::default()
-    };
-    game.pressure = 0.0;
-    game.stats.teams[game.players[i].side.idx()].knock_ons += 1;
-    true
-}
-
-pub(super) fn burst_speed(p: &Player) -> f32 {
-    player_speed(p) * 1.75
-}
-
-fn begin_slide(game: &mut Game, i: usize, target: Vec2) {
+fn begin_slide(game: &mut Game, i: usize, target: Vec2, power: f32) {
     let p = &mut game.players[i];
     if p.slide_cooldown > 0.0 || p.slide_timer > 0.0 || p.stun_timer > 0.0 {
         return;
     }
     p.slide_dir = nrm(target - p.pos);
+    p.slide_power = power;
     p.slide_timer = 0.30;
-    p.slide_cooldown = 1.65;
+    p.slide_cooldown = 1.20;
     game.stats.teams[game.players[i].side.idx()].slides += 1;
 }
 
-pub(super) fn slide_tackle(game: &mut Game) {
+pub(super) fn slide_tackle(game: &mut Game, power: f32) {
     let target = game
         .ball
         .carrier
         .map(|c| game.players[c].pos)
         .unwrap_or(game.ball.pos);
-    begin_slide(game, game.selected, target);
+    begin_slide(game, game.selected, target, power);
 }
 
 /// Computer defenders usually wait for the tackle zone, and now and then go early.
@@ -172,16 +139,18 @@ pub(super) fn ai_slides(game: &mut Game, controlled: Option<usize>, dt: f32) {
     else {
         return;
     };
-    let ready = game.strain() - tackle_zone(&game.players[i]);
-    let chance_per_second = if ready >= 0.0 {
-        1.2 + game.players[i].stats.iq * 0.25
-    } else if ready > -0.2 {
-        0.12
+    let p = &game.players[i];
+    let skill = game.skill[p.side.idx()].defence;
+    let power = 0.4 * skill;
+    let after = game.strain() + slide_hit(p, power) / max_pressure(&game.players[c]);
+    // Good defenders wait until the slide will win the ball; the rest lunge early.
+    let chance_per_second = if after >= tackle_zone(p) {
+        0.03 + p.stats.iq * 0.01 + 0.1 * skill
     } else {
-        0.0
+        0.10 * (1.0 - skill)
     };
     if gen_range(0.0, 1.0) < chance_per_second * dt {
-        begin_slide(game, i, game.players[c].pos);
+        begin_slide(game, i, game.players[c].pos, power);
     }
 }
 
@@ -194,7 +163,7 @@ pub(super) fn resolve_slides(game: &mut Game, dt: f32) {
         let p = &mut game.players[i];
         p.slide_timer = (p.slide_timer - dt).max(0.0);
         p.facing = p.slide_dir;
-        p.vel = p.slide_dir * 390.0;
+        p.vel = p.slide_dir * (390.0 + 110.0 * p.slide_power);
         p.pos += p.vel * dt;
         let (side, pos) = (p.side, p.pos);
         let reach = PLAYER_R * 2.35 + p.stats.tackle * 0.9 + p.tackle_reach;
@@ -221,21 +190,30 @@ pub(super) fn resolve_slides(game: &mut Game, dt: f32) {
         if victim.side == side || victim.protected() {
             continue;
         }
-        let contact = pos.distance(victim.pos) < reach;
-        if contact && game.strain() >= zone {
+        // A roulette or zigzag takes the ball out of reach, and nobody can be
+        // tackled in the moment they receive it.
+        let skilful = victim.dribble_timer > 0.0 && victim.dribble_move != Move::Burst;
+        let near = pos.distance(victim.pos) < reach;
+        let contact = near && !skilful && game.possession_grace <= 0.0;
+        if contact {
+            game.pressure += slide_hit(&game.players[i], game.players[i].slide_power);
             game.players[i].slide_timer = 0.0;
-            game.stats.teams[side.idx()].slides_won += 1;
-            win_ball(game, i, c);
-        } else if contact || game.players[i].slide_timer <= 0.0 {
-            // Too early, or never got there: the attacker escapes and the slider is down.
-            if contact {
-                game.pressure = (game.pressure - 25.0).max(0.0);
+            if game.strain() >= zone {
+                game.stats.teams[side.idx()].slides_won += 1;
+                win_ball(game, i, c);
+            } else {
+                // Not enough yet, but it knocked them off balance.
+                game.players[c].vel *= 0.3;
+                game.players[c].hit_scale = 0.2;
+                game.players[i].slide_cooldown = 0.60;
+                game.players[i].stun_timer = 0.12;
+                game.phrase("GOT A PIECE!", Some(i), pos, WHITE);
             }
-            game.players[i].slide_timer = 0.0;
-            let reckless = game.players[i].has(Ability::Reckless);
-            game.players[i].stun_timer = MISSED_SLIDE_STUN * if reckless { 0.5 } else { 1.0 };
-            let color = Color::from_rgba(255, 226, 154, 255);
-            game.phrase("TOO EARLY!", Some(i), pos, color);
+        } else if game.players[i].slide_timer <= 0.0 {
+            // Never got there: down for a moment, longer after a big lunge.
+            let p = &mut game.players[i];
+            let reckless = if p.has(Ability::Reckless) { 0.5 } else { 1.0 };
+            p.stun_timer = MISSED_SLIDE_STUN * (1.0 + 0.6 * p.slide_power) * reckless;
         }
     }
 }
@@ -279,20 +257,36 @@ mod tests {
     }
 
     #[test]
-    fn a_slide_wins_only_inside_the_tackle_zone() {
-        for (offset, wins) in [(-0.05, false), (0.05, true)] {
-            // The outcome must not depend on luck.
-            for seed in 0..30 {
-                macroquad::rand::srand(seed);
-                let mut game = duel();
-                let bar = max_pressure(&game.players[0]);
-                game.pressure = bar * (tackle_zone(&game.players[8]) + offset);
-                begin_slide(&mut game, 8, vec2(640.0, 400.0));
-                resolve_slides(&mut game, 0.01);
-                assert_eq!(game.ball.carrier == Some(8), wins);
-                assert_eq!(game.players[8].stun_timer > 0.0, !wins);
+    fn a_slide_wins_when_it_pushes_the_bar_into_the_tackle_zone() {
+        for power in [0.0, 1.0] {
+            for (offset, wins) in [(-6.0, false), (6.0, true)] {
+                // The outcome must not depend on luck.
+                for seed in 0..30 {
+                    macroquad::rand::srand(seed);
+                    let mut game = duel();
+                    let needed = tackle_zone(&game.players[8]) * max_pressure(&game.players[0]);
+                    let before = needed - slide_hit(&game.players[8], power) + offset;
+                    game.pressure = before;
+                    begin_slide(&mut game, 8, vec2(640.0, 400.0), power);
+                    resolve_slides(&mut game, 0.01);
+                    assert_eq!(game.ball.carrier == Some(8), wins);
+                    // Even a slide that falls short is worth something.
+                    assert!(wins || game.pressure > before + 20.0);
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_slide_misses_a_player_in_the_middle_of_a_skill_move() {
+        let mut game = duel();
+        game.pressure = 95.0;
+        assert!(crate::dribble::start(&mut game, 0, vec2(1.0, 0.0)));
+        begin_slide(&mut game, 8, vec2(640.0, 400.0), 1.0);
+        while game.players[8].slide_timer > 0.0 {
+            resolve_slides(&mut game, 0.01);
+        }
+        assert!(game.ball.carrier == Some(0) && game.players[8].stun_timer > 0.0);
     }
 
     #[test]

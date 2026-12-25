@@ -174,7 +174,7 @@ fn nutmeg(game: &mut Game, i: usize) {
         return;
     }
     if game.players[i].dribble_timer > 0.0 {
-        if let Some(victim) = opponents_within(game, i, 46.0).first() {
+        if let Some(victim) = opponents_within(game, i, 64.0).first() {
             game.players[*victim].stun_timer = 0.60;
             game.players[i].nutmeg_open = false;
             let pos = game.players[i].pos;

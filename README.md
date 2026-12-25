@@ -1,6 +1,6 @@
 # Five-a-side Roguelite prototype
 
-Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.6.0.0`.
+Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.7.0.0`.
 
 ## Run
 
@@ -25,16 +25,28 @@ Run the tests with `cargo test`.
 
 ## Controls
 
-- **WASD** move the selected outfield player; **Shift** sprints.
-- **Click a player** to select them.
-- **E** switches to the outfield player nearest the ball (or cursor); **V** changes the quick-switch target. The clickable HUD switch panel shows the current mode.
-- **Hold left click** to charge a shot toward the cursor (full power after about 0.8 seconds) and release to shoot. **Drag sideways while holding to curl it**: the ball starts toward where you first aimed and bends to where you let go. The arrow shows the path.
-- **Hover over a teammate while holding** to pass to them instead. They stay chosen while you **pull the cursor into open space**, and letting go there plays a through ball that they run onto. Passes bend around opponents when the passer can curl enough. Release on the player with the ball to cancel.
-- **Right-click** burst-dribbles toward the cursor when your selected player has the ball, shaking off pressure at the cost of stamina. **While sprinting it knocks the ball ahead** to race a defender for it. Without the ball it slide-tackles. When a teammate has the ball it sends your selected player to the cursor.
-- **Hover over any player** to see their abilities, opponents included.
-- **Z/X** cycle Balanced, Wide, and Attacking formations; click the formation panel to cycle forward.
-- **P** pauses. **F3** shows live match statistics.
-- After your own goal, click a player card and then an upgrade card. Conceding gives no card.
+You only ever control the player with the yellow ring. The bar at the bottom of the screen says what the mouse does right now.
+
+**With the ball**
+
+- **Left click, aim, let go.** Point at the goal to shoot; holding longer shoots harder. Point anywhere else to pass there: on a teammate it goes to their feet, and into space the teammate who gets there first runs onto it. The label and the ring show who that is before you let go. Let go on your own player to cancel.
+- Control moves to the receiver, who runs to the ball alone until you press a different movement key.
+- **Right click** does a skill move toward the cursor: a burst when the way is clear, a roulette around one defender, or a zigzag past several. It costs stamina and lowers the pressure bar, and slides miss during a roulette or zigzag. **While sprinting** it knocks the ball ahead to race for instead.
+- With a curl upgrade, **drag sideways while aiming** a shot to bend it.
+
+**When a teammate has the ball**
+
+- **Left click a spot** to run there and ask for the ball. They pass if it is on, and say so if it is not.
+- **E** or a click on them takes over the player with the ball. **Right click** sends your player to the cursor.
+
+**Without the ball**
+
+- **Hold right click, then let go** to slide. A longer hold slides further and pushes the pressure bar up more.
+- **E** switches player, **V** changes whether that means nearest the ball or the cursor.
+
+**Always**: **WASD** moves, **Shift** sprints, **Z/X** change formation, **P** pauses, **F3** shows statistics. Hover over any player to see their abilities, opponents included.
+
+After your own goal, pick a player and then an upgrade card. Conceding gives no card.
 
 ## A run
 
@@ -44,7 +56,11 @@ Each match is first to three goals, with a short timer and sudden death if time 
 
 ## Duels
 
-Defenders close to the ball carrier fill the pressure bar above the carrier. When it is full, the nearest defender wins the ball. Physique makes the bar bigger, Dribble makes it fill slower, and the defender's Tackle makes it fill faster. The marked end of the bar is the tackle zone: a slide that connects there always wins the ball, and an earlier one leaves the slider on the ground for a second. Tackle also makes that zone bigger.
+Defenders close to the ball carrier fill the pressure bar above the carrier. When it is full, the nearest defender wins the ball. Physique makes the bar bigger, Dribble makes it fill slower, and the defender's Tackle makes it fill faster. The marked end of the bar is the tackle zone. A slide that reaches the carrier pushes the bar up, by more the longer it was charged, and wins the ball if that takes the bar into the zone. If it falls short the pressure stays on. A slide that reaches nobody leaves the slider down for a moment. Tackle makes both the push and the zone bigger.
+
+## Difficulty
+
+`Skill` in `src/ai.rs` holds two numbers from 0 to 1 per team: `attack` (decision speed, passing and shooting errors) and `defence` (reaction time, how early passes are read, how tightly players mark and press, tackling). `Skill::opponents` raises both over a run, and is the place to add difficulty settings.
 
 ## Diagnostics
 
@@ -91,10 +107,12 @@ The display label uses four numeric components: `five_a_side_roguelite_1.MAJOR.M
 - `src/passing.rs` works out ball flight, interceptions and where to pass.
 - `src/keeper.rs` moves goalkeepers and decides what happens when they touch the ball.
 - `src/abilities.rs` holds the special abilities and their evolutions.
-- `src/duel.rs` handles the pressure bar, bursts, knock-ons and slide tackles.
+- `src/duel.rs` handles the pressure bar and slide tackles.
+- `src/dribble.rs` handles skill moves and knock-ons.
 - `src/diagnostics.rs` collects match statistics.
 - `src/controls.rs` handles mouse and keyboard input.
 - `src/gameplay.rs` updates the match, ball, contacts, and goal celebrations.
 - `src/render.rs` draws the pitch, players, HUD, effects, and upgrade screens.
 - `src/upgrades.rs` defines the upgrade cards, their odds, and the next opponent of a run.
+- `assets/` holds the Barlow font, used under the SIL Open Font License in `OFL.txt`.
 - `src/version.rs` holds the visible four-part game version.

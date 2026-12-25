@@ -139,6 +139,7 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
     let side = passer.side;
     let origin = passer.pos;
     let here = threat(side, origin);
+    let sloppy = 0.08 * (1.0 - game.skill[side.idx()].attack);
     let curl = passer.max_curl(false);
     let range = if any_range {
         45.0..=900.0
@@ -201,7 +202,7 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             let room = nearest_opponent_to(game, side, point).min(180.0) / 180.0;
             let mut value = 0.25 + 1.6 * gain + 0.35 * room;
             if through {
-                value += 0.08 + 0.6 * gain.max(0.0);
+                value += 0.6 * gain.max(0.0) - 0.06;
             }
             if is_cross_option(game, from, point) {
                 value += 0.22;
@@ -209,8 +210,8 @@ pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             let score = safety * value
                 - (1.0 - safety) * 0.60
                 - distance * 0.0002
-                // Players with little vision misjudge what is on.
-                + gen_range(-1.0, 1.0) * (10.0 - passer.stats.vision) * 0.012;
+                // Players with little vision, and weaker teams, misjudge what is on.
+                + gen_range(-1.0, 1.0) * ((10.0 - passer.stats.vision) * 0.012 + sloppy);
             if best.is_none_or(|b| score > b.score) {
                 best = Some(PassPlan {
                     receiver: i,
@@ -234,6 +235,9 @@ mod tests {
         let mut game = Game::new();
         game.reset_kickoff(Side::Home);
         game.autoplay = true;
+        // No misjudged passes, so the plan does not depend on luck.
+        game.skill[0].attack = 1.0;
+        game.players[1].stats.vision = 10.0;
         for i in (0..9).filter(|i| *i != 4) {
             game.players[i].pos = vec2(70.0 + i as f32 * 40.0, 740.0);
         }
@@ -261,7 +265,6 @@ mod tests {
     #[test]
     fn a_marked_receiver_gets_the_ball_on_the_far_side_from_the_marker() {
         let mut game = scene(&[(1, 500.0, 400.0), (2, 500.0, 620.0), (8, 545.0, 620.0)]);
-        game.players[1].stats.vision = 10.0;
         // Too slow to be sent running past the marker instead.
         game.players[2].stats.speed = 3.0;
         let plan = plan_pass(&game, 1, false).unwrap();
@@ -274,6 +277,7 @@ mod tests {
     fn a_curled_kick_follows_its_arc_to_the_target() {
         for bow in [-0.4_f32, 0.4] {
             let mut game = scene(&[(0, 400.0, 400.0)]);
+            game.players[0].shot_curve = 30.0;
             let to = vec2(800.0, 400.0);
             game.kick(
                 0,

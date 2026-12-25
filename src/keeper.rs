@@ -1,7 +1,7 @@
 //! Goalkeepers: positioning, reactions, dives and what happens when they touch
 //! the ball. The keeper is solid, so a save is always the ball meeting the body.
 use super::*;
-use crate::ai::{carry_ball, clamp_pitch, move_toward, nrm, own_goal, player_speed};
+use crate::ai::{answer_call, carry_ball, clamp_pitch, move_toward, nrm, own_goal, player_speed};
 use crate::passing::{intercept, plan_pass};
 use macroquad::rand::gen_range;
 
@@ -23,7 +23,7 @@ fn lunge_speed(p: &Player) -> f32 {
 }
 
 fn reaction_delay(p: &Player) -> f32 {
-    0.27 - p.stats.reaction * 0.015
+    0.255 - p.stats.reaction * 0.015
 }
 
 pub(super) fn update_keeper(game: &mut Game, idx: usize, dt: f32) {
@@ -145,6 +145,9 @@ fn carry(game: &mut Game, idx: usize, dt: f32) {
                 dt,
             );
         }
+        return;
+    }
+    if answer_call(game, idx) {
         return;
     }
     if game.players[idx].decision_timer > 0.0 {

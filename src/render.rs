@@ -1,19 +1,20 @@
 use super::*;
 use crate::abilities::{DECOY_LIFE, evolution};
 use crate::ai::nrm;
-use crate::controls::planned_kick;
+use crate::controls::{planned_kick, teammate_has_ball};
 use crate::diagnostics::report;
-use crate::duel::{max_pressure, pressers, tackle_zone};
+use crate::dribble::{self, Move};
+use crate::duel::{max_pressure, pressers, slide_hit, tackle_zone};
 use crate::passing::arc_point;
 use crate::upgrades::{next_match, title_of, upgrade_apply, upgrade_target};
 
 // Each layout is defined once and used for both drawing and clicking.
 pub(super) fn formation_button() -> Rect {
-    Rect::new(W - 190.0, 90.0, 174.0, 48.0)
+    Rect::new(W - 242.0, 80.0, 230.0, 38.0)
 }
 
 pub(super) fn switch_button() -> Rect {
-    Rect::new(W - 190.0, 144.0, 174.0, 38.0)
+    Rect::new(W - 242.0, 124.0, 230.0, 38.0)
 }
 
 fn card_row(i: usize, count: f32, width: f32, gap: f32, y: f32, height: f32) -> Rect {
@@ -22,33 +23,63 @@ fn card_row(i: usize, count: f32, width: f32, gap: f32, y: f32, height: f32) -> 
 }
 
 fn player_card(i: usize) -> Rect {
-    card_row(i, 5.0, 186.0, 18.0, H * 0.34, H * 0.36)
+    card_row(i, 5.0, 226.0, 14.0, H * 0.24, H * 0.55)
 }
 
 fn upgrade_card(i: usize) -> Rect {
-    card_row(i, 3.0, 310.0, 20.0, H * 0.35, H * 0.35)
+    card_row(i, 3.0, 380.0, 24.0, H * 0.25, H * 0.52)
 }
 
 fn restart_button() -> Rect {
-    Rect::new(W * 0.5 - 140.0, H * 0.67, 280.0, 48.0)
+    Rect::new(W * 0.5 - 150.0, H * 0.66, 300.0, 62.0)
 }
 
-// Shadows macroquad's draw_text: renders glyphs at the window's real size so
-// text stays sharp when the pitch is scaled. Quarter steps limit cached sizes.
-fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+thread_local! {
+    static FONT: Font =
+        load_ttf_font_from_bytes(include_bytes!("../assets/Barlow-SemiBold.ttf")).unwrap();
+}
+
+// Glyph height in window pixels for a size on the pitch, so text stays sharp when
+// the picture is scaled. Quarter steps limit how many sizes are cached.
+fn glyph_pixels(size: f32) -> f32 {
     let zoom = (fit_pitch(screen_width(), screen_height()).0 * 4.0).ceil() / 4.0;
-    let pixels = (size * zoom).round().max(1.0);
-    draw_text_ex(
-        text,
-        x,
-        y,
-        TextParams {
-            font_size: pixels as u16,
-            font_scale: size / pixels,
-            color,
-            ..Default::default()
-        },
-    );
+    (size * zoom).round().max(1.0)
+}
+
+fn text_width(text: &str, size: f32) -> f32 {
+    let pixels = glyph_pixels(size);
+    FONT.with(|font| measure_text(text, Some(font), pixels as u16, size / pixels).width)
+}
+
+fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    let pixels = glyph_pixels(size);
+    FONT.with(|font| {
+        draw_text_ex(
+            text,
+            x,
+            y,
+            TextParams {
+                font: Some(font),
+                font_size: pixels as u16,
+                font_scale: size / pixels,
+                color,
+                ..Default::default()
+            },
+        )
+    });
+}
+
+fn draw_centered(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(text, x - text_width(text, size) * 0.5, y, size, color);
+}
+
+// A label on a dark plate, readable on top of anything.
+fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    let width = text_width(text, size) + 20.0;
+    let plate = Color::from_rgba(10, 24, 26, 235);
+    let x = x.clamp(width * 0.5 + 4.0, W - width * 0.5 - 4.0);
+    draw_rectangle(x - width * 0.5, y - size, width, size * 1.4, plate);
+    draw_centered(text, x, y, size, color);
 }
 
 fn draw_button_panel(area: Rect, mouse: Vec2) {
@@ -241,7 +272,8 @@ fn draw_pressure_bar(game: &Game) {
         return;
     };
     let near = pressers(game, c);
-    if near.is_empty() && game.pressure <= 0.0 {
+    let charging = game.tackle_charge.is_some();
+    if game.pressure <= 1.0 && !charging {
         return;
     }
     let p = &game.players[c];
@@ -252,15 +284,10 @@ fn draw_pressure_bar(game: &Game) {
         near.first().map(|(i, _)| *i)
     };
     let strain = game.strain().min(1.0);
-    let width = 0.62 * max_pressure(p);
-    let (x, y) = (p.pos.x - width * 0.5, p.pos.y - PLAYER_R - 22.0);
-    draw_rectangle(
-        x - 2.0,
-        y - 2.0,
-        width + 4.0,
-        11.0,
-        Color::from_rgba(8, 18, 20, 235),
-    );
+    let width = 0.80 * max_pressure(p);
+    let (x, y) = (p.pos.x - width * 0.5, p.pos.y - PLAYER_R - 30.0);
+    let back = Color::from_rgba(8, 18, 20, 235);
+    draw_rectangle(x - 3.0, y - 3.0, width + 6.0, 16.0, back);
     let fill = if strain < 0.4 {
         Color::from_rgba(126, 222, 128, 255)
     } else if strain < 0.7 {
@@ -271,38 +298,66 @@ fn draw_pressure_bar(game: &Game) {
     let zone = defender.map(|d| tackle_zone(&game.players[d]));
     if let Some(zone) = zone {
         let zone_color = Color::from_rgba(255, 98, 84, 95);
-        draw_rectangle(x + width * zone, y, width * (1.0 - zone), 7.0, zone_color);
+        draw_rectangle(x + width * zone, y, width * (1.0 - zone), 10.0, zone_color);
     }
-    draw_rectangle(x, y, width * strain, 7.0, fill);
-    if let Some(zone) = zone {
-        let zone_x = x + width * zone;
-        draw_line(zone_x, y - 3.0, zone_x, y + 10.0, 2.0, WHITE);
-        if defending && strain >= zone && near.iter().any(|(i, _)| *i == game.selected) {
-            let label = "SLIDE!";
-            let m = measure_text(label, None, 14, 1.0);
-            draw_text(label, p.pos.x - m.width * 0.5, y - 7.0, 14.0, WHITE);
+    draw_rectangle(x, y, width * strain, 10.0, fill);
+    let Some(zone) = zone else {
+        return;
+    };
+    let mut wins = false;
+    if defending {
+        // How far the slide would push the bar if it were let go now.
+        let power = game.tackle_charge.unwrap_or(0.0);
+        let hit = slide_hit(&game.players[game.selected], power) / max_pressure(p);
+        if charging {
+            let reach = hit.min(1.0 - strain);
+            let ghost = Color::from_rgba(255, 255, 255, 170);
+            draw_rectangle(x + width * strain, y, width * reach, 10.0, ghost);
         }
+        let close = game.players[game.selected].pos.distance(p.pos) < 150.0;
+        wins = close && strain + hit >= zone;
+    }
+    let zone_x = x + width * zone;
+    draw_line(zone_x, y - 4.0, zone_x, y + 14.0, 2.5, WHITE);
+    if wins {
+        let label = if charging { "LET GO!" } else { "TACKLE!" };
+        let red = Color::from_rgba(255, 190, 120, 255);
+        draw_label(label, p.pos.x, y - 11.0, 20.0, red);
     }
 }
 
 fn draw_stats(game: &Game) {
-    let area = Rect::new(16.0, 186.0, 270.0, 482.0);
-    draw_rectangle(
-        area.x,
-        area.y,
-        area.w,
-        area.h,
-        Color::from_rgba(8, 18, 20, 225),
-    );
+    let area = Rect::new(12.0, 150.0, 300.0, 566.0);
+    let back = Color::from_rgba(8, 18, 20, 235);
+    draw_rectangle(area.x, area.y, area.w, area.h, back);
     for (row, line) in report(&[game.stats]).lines().enumerate() {
-        let y = area.y + 22.0 + row as f32 * 17.0;
-        draw_text(
-            line,
-            area.x + 10.0,
-            y,
-            15.0,
-            Color::from_rgba(214, 232, 220, 255),
-        );
+        let y = area.y + 24.0 + row as f32 * 19.5;
+        let (name, values) = line.split_at(16);
+        draw_text(name.trim(), area.x + 12.0, y, 18.0, WHITE);
+        for (column, value) in values.split_whitespace().enumerate() {
+            let right = area.x + 215.0 + column as f32 * 70.0;
+            draw_text(value, right - text_width(value, 18.0), y, 18.0, WHITE);
+        }
+    }
+}
+
+// The sweep of the ball during a roulette, and the weave of a zigzag.
+fn draw_skill_trail(p: &Player, center: Vec2) {
+    if p.dribble_timer <= 0.0 || p.dribble_move == Move::Burst {
+        return;
+    }
+    let ball = p.facing.to_angle() + dribble::ball_turn(p);
+    let sweep = if p.dribble_move == Move::Roulette {
+        -2.4
+    } else {
+        -dribble::ball_turn(p)
+    };
+    let ring = PLAYER_R + BALL_R;
+    for step in 0..12 {
+        let a = Vec2::from_angle(ball + sweep * step as f32 / 12.0) * ring + center;
+        let b = Vec2::from_angle(ball + sweep * (step + 1) as f32 / 12.0) * ring + center;
+        let color = Color::new(1.0, 1.0, 0.85, 0.85 * (1.0 - step as f32 / 12.0));
+        draw_line(a.x, a.y, b.x, b.y, 9.0, color);
     }
 }
 
@@ -375,19 +430,20 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
     } else {
         p.number.to_string()
     };
-    let fs = 14.0;
-    let text = measure_text(&label, None, fs as u16, 1.);
-    draw_text(
-        &label,
-        p.pos.x - text.width * 0.5,
-        y + text.height * 0.34,
-        fs,
-        Color::from_rgba(15, 32, 31, 255),
-    );
+    // A skill move turns the body: the face slides round and the back shows the number.
+    let turn = dribble::body_turn(p);
+    let face = p.pos.x + turn.sin() * r * 0.62;
     let eye = Color::from_rgba(25, 40, 39, 255);
-    draw_circle(p.pos.x - 5.0, y - 3.0, 1.8, eye);
-    draw_circle(p.pos.x + 5.0, y - 3.0, 1.8, eye);
-    draw_line(p.pos.x - 4.0, y + 5.0, p.pos.x + 4.0, y + 5.0, 1.3, eye);
+    let width = turn.cos();
+    if width > 0.05 {
+        draw_circle(face - 5.0 * width, y - 4.0, 2.2, eye);
+        draw_circle(face + 5.0 * width, y - 4.0, 2.2, eye);
+    }
+    if p.dribble_timer <= 0.0 || width < 0.0 {
+        let ink = Color::from_rgba(15, 32, 31, 255);
+        draw_centered(&label, p.pos.x, y + 12.0, 16.0, ink);
+    }
+    draw_skill_trail(p, vec2(p.pos.x, y));
     draw_upgrade_marks(p, vec2(p.pos.x, y), r);
     if p.dive_timer > 0.0 {
         let direction = nrm(p.dive_dir);
@@ -421,11 +477,6 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
             end - direction * 9.0 - side,
             Color::from_rgba(255, 245, 188, 245),
         );
-    }
-    if carrier == Some(idx) {
-        let dot = vec2(p.pos.x, y) + p.facing * (r + 5.);
-        draw_circle(dot.x, dot.y, 5., WHITE);
-        draw_circle_lines(dot.x, dot.y, 5., 1.5, DARKGRAY);
     }
 }
 
@@ -511,14 +562,14 @@ fn draw_ability_tooltip(game: &Game) {
         return;
     };
     let lines: Vec<String> = p.abilities.iter().map(|a| ability_line(p, *a)).collect();
-    let height = 30.0 + 18.0 * lines.len() as f32;
-    let x = (p.pos.x + 30.0).min(W - 190.0);
+    let height = 42.0 + 24.0 * lines.len() as f32;
+    let x = (p.pos.x + 30.0).min(W - 250.0);
     let y = (p.pos.y - height - 10.0).max(80.0);
-    draw_rectangle(x, y, 180.0, height, Color::from_rgba(8, 18, 20, 235));
-    draw_rectangle_lines(x, y, 180.0, height, 1.5, team_color(p.side));
-    draw_text(p.name, x + 10.0, y + 19.0, 14.0, team_color(p.side));
+    draw_rectangle(x, y, 240.0, height, Color::from_rgba(8, 18, 20, 235));
+    draw_rectangle_lines(x, y, 240.0, height, 3.0, team_color(p.side));
+    draw_text(p.name, x + 12.0, y + 26.0, 22.0, team_color(p.side));
     for (row, line) in lines.iter().enumerate() {
-        draw_text(line, x + 10.0, y + 38.0 + row as f32 * 18.0, 14.0, WHITE);
+        draw_text(line, x + 12.0, y + 51.0 + row as f32 * 24.0, 19.0, WHITE);
     }
 }
 
@@ -547,153 +598,71 @@ fn draw_decoys(game: &Game) {
 
 fn draw_hud(game: &Game, w: f32) {
     let x = w * 0.5;
-    draw_rectangle(x - 176., 12., 352., 62., Color::from_rgba(12, 24, 27, 225));
-    draw_rectangle_lines(
-        x - 176.,
-        12.,
-        352.,
-        62.,
-        1.,
-        Color::from_rgba(231, 245, 225, 70),
-    );
-    draw_text(
-        "HOME",
-        x - 150.,
-        35.,
-        11.,
-        Color::from_rgba(145, 210, 255, 230),
-    );
-    draw_text(
-        "AWAY",
-        x + 96.,
-        35.,
-        11.,
-        Color::from_rgba(255, 163, 165, 230),
-    );
+    let soft = Color::from_rgba(200, 220, 210, 255);
+    draw_rectangle(x - 215., 6., 430., 66., Color::from_rgba(12, 24, 27, 235));
+    draw_text("HOME", x - 200., 48., 24., team_color(Side::Home));
+    let away = x + 200. - text_width("AWAY", 24.);
+    draw_text("AWAY", away, 48., 24., team_color(Side::Away));
     let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    let fs = 17.0;
-    let m = measure_text(&score, None, fs as u16, 1.);
-    draw_text(&score, x - m.width * 0.5, 61., fs, WHITE);
-    let time = if game.overtime {
-        "OT".to_owned()
+    draw_centered(&score, x, 42., 38., WHITE);
+    let clock = if game.overtime {
+        "SUDDEN DEATH".to_owned()
     } else {
-        format!(
-            "{:02}:{:02}",
-            (game.time_left.max(0.) as u32) / 60,
-            (game.time_left.max(0.) as u32) % 60
-        )
+        let left = game.time_left.max(0.) as u32;
+        format!("{}:{:02}", left / 60, left % 60)
     };
-    let tm = measure_text(&time, None, 14, 1.);
-    draw_text(
-        &time,
-        x - tm.width * 0.5,
-        25.,
-        14.,
-        Color::from_rgba(239, 240, 212, 255),
-    );
-
-    let stage = format!("MATCH {}/{RUN_LENGTH}", game.stage);
-    draw_text(
-        &stage,
-        x - 162.0,
-        62.0,
-        12.0,
-        Color::from_rgba(255, 224, 140, 255),
-    );
+    let line = format!("Match {}/{RUN_LENGTH}   {clock}", game.stage);
+    draw_centered(&line, x, 65., 18., Color::from_rgba(255, 224, 140, 255));
 
     let p = &game.players[game.selected];
-    let px = 16.;
-    let py = 90.;
-    let panel = 84.0 + 17.0 * p.abilities.len() as f32;
-    draw_rectangle(px, py, 205., panel, Color::from_rgba(12, 24, 27, 204));
-    for (row, ability) in p.abilities.iter().enumerate() {
-        let y = py + 84.0 + row as f32 * 17.0;
-        draw_text(
-            &ability_line(p, *ability),
-            px + 11.0,
-            y,
-            13.0,
-            quality_color(3),
-        );
-    }
-    draw_text(
-        &format!("{}  #{}", p.name, p.number),
-        px + 11.,
-        py + 23.,
-        15.,
-        WHITE,
+    let (px, py) = (12., 80.);
+    let panel = 62.0 + 23.0 * p.abilities.len() as f32;
+    draw_rectangle(px, py, 236., panel, Color::from_rgba(12, 24, 27, 215));
+    draw_text(p.name, px + 12., py + 28., 25., role_color(p.role, p.side));
+    draw_rectangle(
+        px + 12.,
+        py + 40.,
+        212.,
+        10.,
+        Color::from_rgba(50, 66, 64, 255),
     );
-    draw_text(
-        &format!(
-            "SPD {:02.0}   DRB {:02.0}   PAS {:02.0}",
-            p.stats.speed, p.stats.dribble, p.stats.pass
-        ),
-        px + 11.,
-        py + 45.,
-        11.,
-        Color::from_rgba(206, 224, 210, 255),
-    );
-    draw_text(
-        &format!(
-            "SHT {:02.0}   TKL {:02.0}   STA {:02.0}",
-            p.stats.shot,
-            p.stats.tackle,
-            p.stamina_now / 10.
-        ),
-        px + 11.,
-        py + 65.,
-        11.,
-        Color::from_rgba(206, 224, 210, 255),
-    );
-    let formation = ["BALANCED", "WIDE", "ATTACKING"][game.formation];
-    let mouse = cursor_on_pitch();
-    let area = formation_button();
-    draw_button_panel(area, mouse);
-    draw_text(
-        &format!("FORMATION  {}", formation),
-        area.x + 10.0,
-        area.y + 20.0,
-        11.0,
-        WHITE,
-    );
-    draw_text(
-        "CLICK or Z / X",
-        area.x + 10.0,
-        area.y + 38.0,
-        10.0,
-        Color::from_rgba(176, 198, 189, 255),
-    );
-
-    let switch_mode = match game.quick_switch_mode {
-        QuickSwitchMode::Ball => "BALL",
-        QuickSwitchMode::Cursor => "CURSOR",
+    let stamina = p.stamina_now / 100.0;
+    let bar = if stamina > 0.3 {
+        Color::from_rgba(134, 224, 142, 255)
+    } else {
+        Color::from_rgba(255, 128, 100, 255)
     };
-    let area = switch_button();
-    draw_button_panel(area, mouse);
-    draw_text(
-        &format!("E SWITCH  ·  {}  (V)", switch_mode),
-        area.x + 10.0,
-        area.y + 24.0,
-        10.5,
-        WHITE,
-    );
+    draw_rectangle(px + 12., py + 40., 212. * stamina, 10., bar);
+    for (row, ability) in p.abilities.iter().enumerate() {
+        let y = py + 73.0 + row as f32 * 23.0;
+        let line = ability_line(p, *ability);
+        draw_text(&line, px + 12.0, y, 19.0, quality_color(3));
+    }
 
-    let bottom = H - 18.;
-    draw_rectangle(0., bottom - 44., w, 52., Color::from_rgba(8, 20, 22, 170));
-    draw_text(
-        "WASD MOVE  ·  SHIFT SPRINT  ·  E SWITCH PLAYER  ·  V CHANGE SWITCH TARGET  ·  RIGHT CLICK DRIBBLE PAST, OR KNOCK IT AHEAD WHILE SPRINTING",
-        18.,
-        bottom - 22.,
-        10.5,
-        Color::from_rgba(231, 242, 222, 235),
-    );
-    draw_text(
-        "HOLD LEFT CLICK TO SHOOT, DRAG SIDEWAYS TO CURL  ·  HOVER A TEAMMATE TO PASS, THEN PULL INTO SPACE FOR A THROUGH BALL  ·  RIGHT CLICK SLIDES  ·  Z / X FORMATION  ·  P PAUSE",
-        18.,
-        bottom - 5.,
-        10.5,
-        Color::from_rgba(231, 242, 222, 235),
-    );
+    let formation = ["Balanced", "Wide", "Attacking"][game.formation];
+    let switch_mode = match game.quick_switch_mode {
+        QuickSwitchMode::Ball => "near ball",
+        QuickSwitchMode::Cursor => "near cursor",
+    };
+    let mouse = cursor_on_pitch();
+    for (area, text) in [
+        (formation_button(), format!("Z/X  {formation}")),
+        (switch_button(), format!("E  Switch {switch_mode}")),
+    ] {
+        draw_button_panel(area, mouse);
+        draw_text(&text, area.x + 12.0, area.y + 26.0, 19.0, WHITE);
+    }
+
+    // What the mouse does right now, instead of every control at once.
+    let help = if game.ball.carrier == Some(game.selected) {
+        "LEFT CLICK: point at the goal to shoot, anywhere else to pass there     RIGHT CLICK: skill move"
+    } else if teammate_has_ball(game) {
+        "LEFT CLICK a spot to ask for the ball there     E: take over the player with the ball"
+    } else {
+        "HOLD RIGHT CLICK, then let go: power tackle     E: switch player     SHIFT: sprint"
+    };
+    draw_rectangle(0., H - 34., w, 34., Color::from_rgba(8, 20, 22, 215));
+    draw_centered(help, x, H - 11., 20., soft);
 }
 
 fn draw_arrow(from: Vec2, to: Vec2, width: f32, head: f32, color: Color) {
@@ -726,92 +695,88 @@ fn draw_path(from: Vec2, to: Vec2, bow: f32, width: f32, color: Color) {
 }
 
 fn draw_aim(game: &Game) {
+    draw_call(game);
     let cursor = cursor_on_pitch();
-    let Some((kick, carrier)) = planned_kick(game, cursor)
-        .filter(|_| game.aim)
-        .zip(game.ball.carrier)
-    else {
-        let p = &game.players[game.selected];
-        let (dir, length, color) = if p.slide_timer > 0.0 {
-            (p.slide_dir, 150.0, Color::from_rgba(255, 245, 188, 245))
-        } else if p.dribble_timer > 0.0 {
-            (p.dribble_dir, 135.0, Color::from_rgba(150, 238, 255, 245))
-        } else {
-            (
-                nrm(cursor - p.pos),
-                92.0,
-                Color::from_rgba(240, 250, 238, 115),
-            )
-        };
-        draw_arrow(p.pos, p.pos + dir * length, 2.5, 15.0, color);
+    let me = &game.players[game.selected];
+    if let Some(charge) = game.tackle_charge {
+        let direction = nrm(game.ball.pos - me.pos);
+        let color = Color::new(1.0, 0.85 - 0.5 * charge, 0.4 - 0.2 * charge, 0.95);
+        let end = me.pos + direction * (70.0 + 70.0 * charge);
+        draw_arrow(me.pos, end, 4.0 + 5.0 * charge, 20.0, color);
+        draw_charge_bar(me.pos, charge, color);
+        return;
+    }
+    let Some(kick) = planned_kick(game, cursor) else {
         return;
     };
-    let from = game.players[carrier].pos;
+    if !game.aim {
+        // Before the button is held, only hint at who would get the ball.
+        if let Some(i) = kick.receiver {
+            let hint = Color::from_rgba(123, 255, 184, 110);
+            let pos = game.players[i].pos;
+            draw_circle_lines(pos.x, pos.y, 27.0, 2.0, hint);
+        }
+        return;
+    }
+    let from = me.pos;
     let Some(i) = kick.receiver else {
         // From pale yellow to red as the shot charges.
         let charge = game.charge;
-        let color = Color::new(1.0, 0.92 - 0.52 * charge, 0.52 - 0.24 * charge, 0.95);
+        let color = Color::new(1.0, 0.92 - 0.52 * charge, 0.52 - 0.24 * charge, 1.0);
+        let glow = Color::new(1.0, 0.9, 0.5, 0.30);
+        draw_rectangle(W - 32.0, H * 0.35, 30.0, H * 0.30, glow);
         draw_path(from, kick.to, kick.bow, 3.0 + 3.0 * charge, color);
-        let back = Color::from_rgba(10, 20, 22, 210);
-        draw_rectangle(from.x - 32.0, from.y + 34.0, 64.0, 7.0, back);
-        draw_rectangle(from.x - 32.0, from.y + 34.0, 64.0 * charge, 7.0, color);
+        draw_label("SHOOT", kick.to.x - 60.0, kick.to.y - 26.0, 22.0, color);
+        draw_charge_bar(from, charge, color);
         return;
     };
-    let color = Color::from_rgba(123, 255, 184, 245);
-    let center = game.players[i].pos;
+    let color = Color::from_rgba(123, 255, 184, 255);
+    let r = &game.players[i];
+    draw_circle_lines(r.pos.x, r.pos.y, 29.0, 3.0, color);
     let end = if kick.through {
         // Where the ball goes, and the run the teammate will make to it.
-        draw_circle_lines(kick.to.x, kick.to.y, 15.0, 2.5, color);
-        for dash in (0..10).step_by(2) {
-            let a = center.lerp(kick.to, dash as f32 / 10.0);
-            let b = center.lerp(kick.to, (dash + 1) as f32 / 10.0);
-            draw_line(a.x, a.y, b.x, b.y, 2.0, color);
-        }
+        draw_circle_lines(kick.to.x, kick.to.y, 15.0, 3.0, color);
+        draw_dashes(r.pos, kick.to, color);
         kick.to - nrm(kick.to - from) * 15.0
     } else {
-        center - nrm(center - from) * 34.0
+        r.pos - nrm(r.pos - from) * 34.0
     };
-    draw_path(from, end, kick.bow, 4.0, color);
-
-    let phase = get_time() as f32 * 4.5;
-    for arc in 0..2 {
-        let radius = 29.0 + arc as f32 * 5.0;
-        let start = phase + arc as f32 * std::f32::consts::PI;
-        let segments = 16;
-        for segment in 0..segments {
-            let a = start + std::f32::consts::PI * segment as f32 / segments as f32;
-            let b = start + std::f32::consts::PI * (segment + 1) as f32 / segments as f32;
-            draw_line(
-                center.x + a.cos() * radius,
-                center.y + a.sin() * radius,
-                center.x + b.cos() * radius,
-                center.y + b.sin() * radius,
-                1.7,
-                color,
-            );
-        }
-    }
-    let name = game.players[i].name.to_uppercase();
-    let label = if kick.through {
-        format!("SEND {name} RUNNING")
+    draw_path(from, end, kick.bow, 4.5, color);
+    let name = r.name.to_uppercase();
+    if kick.through {
+        let label = format!("{name} RUNS HERE");
+        draw_label(&label, kick.to.x, kick.to.y - 28.0, 20.0, color);
     } else {
-        format!("PASS TO {name}")
+        let label = format!("PASS TO {name}");
+        draw_label(&label, r.pos.x, r.pos.y - 44.0, 20.0, color);
+    }
+}
+
+fn draw_dashes(from: Vec2, to: Vec2, color: Color) {
+    let count = (from.distance(to) / 11.0) as usize;
+    for dash in (0..count).step_by(2) {
+        let a = from.lerp(to, dash as f32 / count as f32);
+        let b = from.lerp(to, (dash + 1) as f32 / count as f32);
+        draw_line(a.x, a.y, b.x, b.y, 2.5, color);
+    }
+}
+
+fn draw_charge_bar(at: Vec2, charge: f32, color: Color) {
+    let back = Color::from_rgba(10, 20, 22, 225);
+    draw_rectangle(at.x - 40.0, at.y + 36.0, 80.0, 11.0, back);
+    draw_rectangle(at.x - 38.0, at.y + 38.0, 76.0 * charge, 7.0, color);
+}
+
+// The spot the player asked for the ball, until it is played or refused.
+fn draw_call(game: &Game) {
+    let Some(call) = &game.call else {
+        return;
     };
-    let m = measure_text(&label, None, 14, 1.0);
-    draw_rectangle(
-        center.x - m.width * 0.5 - 9.0,
-        center.y - 57.0,
-        m.width + 18.0,
-        24.0,
-        Color::from_rgba(11, 34, 30, 230),
-    );
-    draw_text(
-        &label,
-        center.x - m.width * 0.5,
-        center.y - 40.0,
-        14.0,
-        color,
-    );
+    let color = Color::from_rgba(255, 236, 140, 255);
+    let pulse = 16.0 + (get_time() as f32 * 8.0).sin() * 4.0;
+    draw_circle_lines(call.point.x, call.point.y, pulse, 3.5, color);
+    draw_dashes(game.ball.pos, call.point, color);
+    draw_label("PASS HERE", call.point.x, call.point.y - 28.0, 20.0, color);
 }
 
 fn draw_effects(game: &Game) {
@@ -839,20 +804,20 @@ fn draw_effects(game: &Game) {
             PhraseRarity::Specialty => 1.30,
         };
         let pop = (1.0 + (1.0 - progress * 3.0).clamp(0.0, 1.0) * 0.25) * rarity_scale;
-        let size = (20.0 * pop).clamp(14.0, 34.0);
-        let measure = measure_text(&popup.text, None, size as u16, 1.0);
-        let x = popup.pos.x - measure.width * 0.5;
+        let size = (21.0 * pop).clamp(16.0, 38.0);
+        let width = text_width(&popup.text, size);
+        let x = popup.pos.x - width * 0.5;
         let mut y = popup.pos.y;
         for _ in 0..8 {
             let overlaps = occupied.iter().any(|(left, top, right, bottom)| {
-                x < *right && x + measure.width > *left && y - size < *bottom && y > *top
+                x < *right && x + width > *left && y - size < *bottom && y > *top
             });
             if !overlaps {
                 break;
             }
             y -= size * 0.92;
         }
-        occupied.push((x, y - size, x + measure.width, y));
+        occupied.push((x, y - size, x + width, y));
         let mut shade = Color::from_rgba(20, 34, 28, 230);
         shade.a *= fade;
         let mut color = popup.color;
@@ -876,9 +841,9 @@ fn draw_effects(game: &Game) {
                 accent,
             );
             draw_line(
-                x + measure.width + 2.0,
+                x + width + 2.0,
                 y - size * 0.43,
-                x + measure.width + 7.0,
+                x + width + 7.0,
                 y - size * 0.43,
                 2.0,
                 accent,
@@ -887,71 +852,44 @@ fn draw_effects(game: &Game) {
     }
 }
 
-fn upgrade_glyph(stat: UpgradeStat) -> &'static str {
-    match stat {
-        UpgradeStat::Shot => "S",
-        UpgradeStat::Dribble => "D",
-        UpgradeStat::Pass => "P",
-        UpgradeStat::Tackle => "T",
-        UpgradeStat::Physique => "F",
-        UpgradeStat::Speed => "V",
-        UpgradeStat::Stamina => "E",
-        UpgradeStat::Vision => "I",
-        UpgradeStat::Composure => "C",
-        UpgradeStat::Dive => "D",
-        UpgradeStat::Hands => "H",
-        UpgradeStat::Height => "H",
-        UpgradeStat::Agility => "A",
-        UpgradeStat::Reaction => "R",
-    }
-}
-
 fn draw_toast(game: &Game, w: f32, h: f32) {
     if game.message_time <= 0. {
         return;
     }
-    let fs = 17.;
-    let m = measure_text(&game.message, None, fs as u16, 1.);
-    let width = m.width + 32.;
-    draw_rectangle(
-        w * 0.5 - width * 0.5,
-        h - 72.,
-        width,
-        38.,
-        Color::from_rgba(12, 24, 27, 230),
-    );
-    draw_text(&game.message, w * 0.5 - m.width * 0.5, h - 47., fs, WHITE);
+    let width = text_width(&game.message, 24.) + 40.;
+    let plate = Color::from_rgba(12, 24, 27, 240);
+    draw_rectangle(w * 0.5 - width * 0.5, h - 86., width, 42., plate);
+    draw_centered(&game.message, w * 0.5, h - 57., 24., WHITE);
 }
 
-fn stats_summary(p: &Player) -> String {
+fn stat_list(p: &Player) -> [(&'static str, f32); 10] {
+    let s = &p.stats;
     if p.keeper {
-        format!(
-            "DIV {:02.0} HND {:02.0} PAS {:02.0} TKL {:02.0}\nHGT {:02.0} AGI {:02.0} STA {:02.0}\nVIS {:02.0} IQ {:02.0} REA {:02.0}",
-            p.stats.dive,
-            p.stats.hands,
-            p.stats.pass,
-            p.stats.tackle,
-            p.stats.height,
-            p.stats.agility,
-            p.stats.stamina,
-            p.stats.vision,
-            p.stats.iq,
-            p.stats.reaction
-        )
+        [
+            ("Dive", s.dive),
+            ("Hands", s.hands),
+            ("Height", s.height),
+            ("Agility", s.agility),
+            ("Reaction", s.reaction),
+            ("Pass", s.pass),
+            ("Tackle", s.tackle),
+            ("Stamina", s.stamina),
+            ("Vision", s.vision),
+            ("IQ", s.iq),
+        ]
     } else {
-        format!(
-            "SHT {:02.0} DRB {:02.0} PAS {:02.0} TKL {:02.0}\nPHY {:02.0} SPD {:02.0} STA {:02.0}\nVIS {:02.0} IQ {:02.0} CMP {:02.0}",
-            p.stats.shot,
-            p.stats.dribble,
-            p.stats.pass,
-            p.stats.tackle,
-            p.stats.physique,
-            p.stats.speed,
-            p.stats.stamina,
-            p.stats.vision,
-            p.stats.iq,
-            p.stats.composure
-        )
+        [
+            ("Shot", s.shot),
+            ("Dribble", s.dribble),
+            ("Pass", s.pass),
+            ("Speed", s.speed),
+            ("Stamina", s.stamina),
+            ("Tackle", s.tackle),
+            ("Physique", s.physique),
+            ("Vision", s.vision),
+            ("IQ", s.iq),
+            ("Calm", s.composure),
+        ]
     }
 }
 
@@ -967,117 +905,64 @@ fn overlay() {
 
 fn draw_player_pick(game: &Game, w: f32, h: f32) {
     overlay();
-    let title = if game.win_pick {
-        "MATCH WON!  PICK A TEAMMATE"
+    let green = Color::from_rgba(205, 255, 155, 255);
+    let soft = Color::from_rgba(215, 230, 224, 255);
+    let (title, help) = if game.win_pick {
+        ("MATCH WON!", "Better cards for winning. Who gets one?")
     } else {
-        "GOAL!  PICK A TEAMMATE"
+        ("GOAL!", "Who gets the upgrade?")
     };
-    let fs = 33.0;
-    let m = measure_text(title, None, fs as u16, 1.);
-    draw_text(
-        title,
-        w * 0.5 - m.width * 0.5,
-        h * 0.20,
-        fs,
-        Color::from_rgba(205, 255, 155, 255),
-    );
-    let help = if game.win_pick {
-        "Winning a match gives better cards. Choose who gets one."
-    } else {
-        "Click a teammate card to choose who gets this upgrade."
-    };
-    let hm = measure_text(help, None, 17, 1.);
-    draw_text(
-        help,
-        w * 0.5 - hm.width * 0.5,
-        h * 0.20 + 35.,
-        17.,
-        Color::from_rgba(207, 222, 218, 255),
-    );
+    draw_centered(title, w * 0.5, h * 0.13, 58.0, green);
+    draw_centered(help, w * 0.5, h * 0.19, 28.0, soft);
     let mouse = cursor_on_pitch();
     for (i, p) in game.players.iter().take(5).enumerate() {
         let card = player_card(i);
-        let Rect { x, y, w: cw, .. } = card;
+        let Rect { x, y, w: cw, h: ch } = card;
         let hover = card.contains(mouse);
-        draw_rectangle(
-            x,
-            y,
-            cw,
-            h * 0.36,
-            if hover {
-                Color::from_rgba(39, 65, 54, 255)
-            } else {
-                Color::from_rgba(22, 39, 40, 245)
-            },
-        );
-        draw_rectangle_lines(
-            x,
-            y,
-            cw,
-            h * 0.36,
-            2.,
-            if hover {
-                Color::from_rgba(255, 231, 139, 255)
-            } else {
-                Color::from_rgba(119, 153, 141, 160)
-            },
-        );
-        draw_text(
-            "CLICK",
-            x + 14.,
-            y + 27.,
-            21.,
-            Color::from_rgba(255, 228, 133, 255),
-        );
-        draw_player_portrait(p, vec2(x + cw * 0.5, y + 61.), 21.);
-        let nm = if p.keeper { "GOALKEEPER" } else { p.name };
-        let nmw = measure_text(nm, None, 13, 1.).width;
-        draw_text(nm, x + cw * 0.5 - nmw * 0.5, y + 101., 13., WHITE);
-        for (row, line) in stats_summary(p).lines().enumerate() {
-            let lw = measure_text(line, None, 10, 1.).width;
-            draw_text(
-                line,
-                x + cw * 0.5 - lw * 0.5,
-                y + 133. + row as f32 * 20.,
-                10.,
-                Color::from_rgba(199, 220, 209, 255),
-            );
+        let (fill, edge) = if hover {
+            (Color::from_rgba(39, 65, 54, 255), WHITE)
+        } else {
+            (
+                Color::from_rgba(22, 39, 40, 255),
+                role_color(p.role, p.side),
+            )
+        };
+        draw_rectangle(x, y, cw, ch, fill);
+        draw_rectangle_lines(x, y, cw, ch, if hover { 7.0 } else { 4.0 }, edge);
+        let center = x + cw * 0.5;
+        draw_player_portrait(p, vec2(center, y + 48.), 30.);
+        draw_centered(p.name, center, y + 114., 29., WHITE);
+        for (n, (name, value)) in stat_list(p).into_iter().enumerate() {
+            let left = x + 14. + (n / 5) as f32 * 102.;
+            let row = y + 146. + (n % 5) as f32 * 25.;
+            draw_text(name, left, row, 18., soft);
+            let value = format!("{value:.0}");
+            let right = left + 94. - text_width(&value, 20.);
+            draw_text(&value, right, row, 20., WHITE);
         }
-        for (row, ability) in p.abilities.iter().take(5).enumerate() {
-            let line = ability_line(p, *ability);
-            let lw = measure_text(&line, None, 13, 1.).width;
-            draw_text(
-                &line,
-                x + cw * 0.5 - lw * 0.5,
-                y + 206. + row as f32 * 16.,
-                13.,
-                quality_color(3),
-            );
+        for (row, ability) in p.abilities.iter().take(6).enumerate() {
+            let y = y + 282. + row as f32 * 24.;
+            draw_centered(&ability_line(p, *ability), center, y, 20., quality_color(3));
         }
     }
-    let foot = "Upgrades stay with this player for the rest of the run.";
-    let fw = measure_text(foot, None, 14, 1.).width;
-    draw_text(
-        foot,
-        w * 0.5 - fw * 0.5,
-        h * 0.78,
-        14.,
-        Color::from_rgba(176, 198, 189, 255),
-    );
+    let foot = "Upgrades stay with this player for the whole run.";
+    draw_centered(foot, w * 0.5, h * 0.87, 22., soft);
 }
 
-fn wrapped(text: &str, limit: usize) -> Vec<String> {
+fn wrapped(text: &str, width: f32, size: f32) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
-        if !line.is_empty() && line.len() + word.len() + 1 > limit {
-            out.push(line);
-            line = String::new();
+        let longer = if line.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if !line.is_empty() && text_width(&longer, size) > width {
+            out.push(std::mem::replace(&mut line, word.to_owned()));
+        } else {
+            line = longer;
         }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
     }
     if !line.is_empty() {
         out.push(line);
@@ -1087,167 +972,87 @@ fn wrapped(text: &str, limit: usize) -> Vec<String> {
 
 fn draw_upgrade_pick(game: &Game, w: f32, h: f32) {
     overlay();
-    let target = game.pending_target.unwrap_or(0);
-    let p = &game.players[target];
-    let title = format!(
-        "UPGRADE  ·  {}",
-        if p.keeper { "GOALKEEPER" } else { p.name }
-    );
-    let fs = 33.0;
-    let tm = measure_text(&title, None, fs as u16, 1.);
-    draw_text(
-        &title,
-        w * 0.5 - tm.width * 0.5,
-        h * 0.19,
-        fs,
-        Color::from_rgba(205, 255, 155, 255),
-    );
-    draw_text(
-        "Choose one. Higher quality is rarer and changes more, sometimes at a price.",
-        w * 0.5 - 262.,
-        h * 0.19 + 34.,
-        16.,
-        Color::from_rgba(207, 222, 218, 255),
-    );
-    draw_player_portrait(p, vec2(w * 0.5, h * 0.28), 18.0);
+    let soft = Color::from_rgba(222, 236, 228, 255);
+    let p = &game.players[game.pending_target.unwrap_or(0)];
+    let title = format!("UPGRADE YOUR {}", p.name.to_uppercase());
+    let green = Color::from_rgba(205, 255, 155, 255);
+    draw_centered(&title, w * 0.5, h * 0.13, 50.0, green);
+    draw_centered("Pick one card", w * 0.5, h * 0.19, 28.0, soft);
     let mouse = cursor_on_pitch();
     for (i, card) in game.cards.iter().enumerate() {
         let area = upgrade_card(i);
-        let Rect { x, y, w: cw, .. } = area;
+        let Rect { x, y, w: cw, h: ch } = area;
         let hover = area.contains(mouse);
-        draw_rectangle(
-            x,
-            y,
-            cw,
-            h * 0.35,
-            if hover {
-                Color::from_rgba(42, 68, 51, 255)
-            } else {
-                Color::from_rgba(22, 39, 40, 248)
-            },
-        );
-        draw_rectangle_lines(
-            x,
-            y,
-            cw,
-            h * 0.35,
-            if hover { 3.0 } else { 2.0 },
-            quality_color(card.quality),
-        );
-        draw_text(
-            &format!("QUALITY {}", card.quality),
-            x + 20.,
-            y + 34.,
-            14.,
-            quality_color(card.quality),
-        );
-        let icon_x = x + cw - 34.0;
-        let icon_y = y + 29.0;
-        let icon_color = upgrade_color(card.stat);
-        draw_circle(icon_x, icon_y, 16.0, Color::from_rgba(13, 27, 29, 255));
-        draw_circle_lines(icon_x, icon_y, 16.0, 2.2, icon_color);
-        let glyph = upgrade_glyph(card.stat);
-        let gm = measure_text(glyph, None, 16, 1.0);
-        draw_text(
-            glyph,
-            icon_x - gm.width * 0.5,
-            icon_y + 5.5,
-            16.0,
-            icon_color,
-        );
-        draw_text(card.title, x + 20., y + 81., 23., WHITE);
-        let good = wrapped(card.detail, 31);
-        let good = good
-            .iter()
-            .map(|line| (line, Color::from_rgba(201, 220, 208, 255)));
-        let bad = wrapped(card.drawback, 31);
-        let bad = bad
-            .iter()
-            .map(|line| (line, Color::from_rgba(255, 138, 128, 255)));
-        for (li, (line, color)) in good.chain(bad).enumerate() {
-            draw_text(line, x + 20., y + 119. + li as f32 * 23., 15., color);
+        let color = quality_color(card.quality);
+        let fill = if hover {
+            Color::from_rgba(42, 68, 58, 255)
+        } else {
+            Color::from_rgba(20, 36, 38, 255)
+        };
+        draw_rectangle(x, y, cw, ch, fill);
+        draw_rectangle(x, y, cw, 48.0, color);
+        let edge = if hover { WHITE } else { color };
+        draw_rectangle_lines(x, y, cw, ch, if hover { 9.0 } else { 5.0 }, edge);
+        let ink = Color::from_rgba(14, 24, 28, 255);
+        let quality = format!("QUALITY {}", card.quality);
+        draw_text(&quality, x + 20., y + 34., 26., ink);
+        for pip in 0..card.quality {
+            draw_circle(x + cw - 26. - pip as f32 * 22., y + 25., 7., ink);
         }
-        let note = card
-            .ability
-            .and_then(evolution)
-            .map_or("Stays with this player for the run".to_owned(), |e| {
-                format!("Evolves: {}", e.task)
-            });
-        draw_text(
-            &note,
-            x + 20.,
-            y + h * 0.35 - 20.,
-            13.,
-            Color::from_rgba(143, 177, 157, 255),
-        );
+        draw_text(card.title, x + 20., y + 96., 38., WHITE);
+        draw_rectangle(x + 20., y + 108., 70., 5., upgrade_color(card.stat));
+        let mut row = y + 148.;
+        let price = Color::from_rgba(255, 146, 134, 255);
+        for (text, color) in [(card.detail, soft), (card.drawback, price)] {
+            for line in wrapped(text, cw - 40., 25.) {
+                draw_text(&line, x + 20., row, 25., color);
+                row += 31.;
+            }
+            row += 8.;
+        }
+        if let Some(next) = card.ability.and_then(evolution) {
+            let gold = quality_color(4);
+            draw_text("EVOLVES IF YOU", x + 20., y + ch - 46., 18., gold);
+            draw_text(next.task, x + 20., y + ch - 20., 22., gold);
+        }
     }
     let foot = if game.win_pick {
-        "Click a card to choose it. Then the next match starts against a stronger team."
+        "Next: a stronger team."
     } else {
-        "Click a card to choose it. Then play resumes."
+        "Then play goes on."
     };
-    let fw = measure_text(foot, None, 14, 1.).width;
-    draw_text(
-        foot,
-        w * 0.5 - fw * 0.5,
-        h * 0.78,
-        14.,
-        Color::from_rgba(176, 198, 189, 255),
-    );
+    draw_centered(foot, w * 0.5, h * 0.87, 22., soft);
 }
 
 fn draw_finish(game: &Game, w: f32, h: f32) {
     overlay();
     let won = game.winner == Some(Side::Home);
-    let title = if won { "RUN COMPLETE" } else { "RUN OVER" };
-    let color = if won {
-        Color::from_rgba(205, 255, 155, 255)
+    let (title, color, prompt) = if won {
+        (
+            "RUN COMPLETE",
+            Color::from_rgba(205, 255, 155, 255),
+            format!("You won all {RUN_LENGTH} matches!"),
+        )
     } else {
-        Color::from_rgba(255, 164, 160, 255)
+        (
+            "RUN OVER",
+            Color::from_rgba(255, 164, 160, 255),
+            format!("You lost in match {} of {RUN_LENGTH}.", game.stage),
+        )
     };
-    let fs = 44.0;
-    let m = measure_text(title, None, fs as u16, 1.);
-    draw_text(title, w * 0.5 - m.width * 0.5, h * 0.36, fs, color);
+    draw_centered(title, w * 0.5, h * 0.36, 76., color);
     let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    let sm = measure_text(&score, None, 36, 1.);
-    draw_text(&score, w * 0.5 - sm.width * 0.5, h * 0.47, 36., WHITE);
-    let prompt = if won {
-        format!("You won all {RUN_LENGTH} matches. Ready for one more run?")
+    draw_centered(&score, w * 0.5, h * 0.47, 54., WHITE);
+    draw_centered(&prompt, w * 0.5, h * 0.58, 30., WHITE);
+    let button = restart_button();
+    let fill = if button.contains(cursor_on_pitch()) {
+        Color::from_rgba(206, 255, 155, 255)
     } else {
-        format!("Your run ended in match {} of {RUN_LENGTH}.", game.stage)
+        Color::from_rgba(147, 205, 112, 255)
     };
-    let pm = measure_text(&prompt, None, 18, 1.);
-    draw_text(
-        &prompt,
-        w * 0.5 - pm.width * 0.5,
-        h * 0.60,
-        18.,
-        Color::from_rgba(205, 221, 211, 255),
-    );
-    let mouse = cursor_on_pitch();
-    let button_area = restart_button();
-    let Rect { x, y, .. } = button_area;
-    let hover = button_area.contains(mouse);
-    draw_rectangle(
-        x,
-        y,
-        280.0,
-        48.0,
-        if hover {
-            Color::from_rgba(206, 255, 155, 255)
-        } else {
-            Color::from_rgba(147, 205, 112, 255)
-        },
-    );
-    let button = "PLAY ANOTHER RUN";
-    let bm = measure_text(button, None, 16, 1.0);
-    draw_text(
-        button,
-        w * 0.5 - bm.width * 0.5,
-        y + 30.0,
-        16.0,
-        Color::from_rgba(19, 35, 24, 255),
-    );
+    draw_rectangle(button.x, button.y, button.w, button.h, fill);
+    let ink = Color::from_rgba(19, 35, 24, 255);
+    draw_centered("NEW RUN", w * 0.5, button.y + 43.0, 32.0, ink);
 }
 
 fn draw_goal_celebration(game: &Game, w: f32, h: f32) {
@@ -1261,31 +1066,16 @@ fn draw_goal_celebration(game: &Game, w: f32, h: f32) {
     };
     let title = titles[(game.score[scorer.idx()] as usize - 1) % 3];
     let pulse = 1.0 + (get_time() as f32 * 7.0).sin().abs() * 0.07;
-    let size = 48.0 * pulse;
-    let m = measure_text(title, None, size as u16, 1.0);
-    draw_text(
-        title,
-        w * 0.5 - m.width * 0.5,
-        h * 0.39,
-        size,
-        Color::from_rgba(255, 239, 164, 255),
-    );
+    let gold = Color::from_rgba(255, 239, 164, 255);
+    draw_centered(title, w * 0.5, h * 0.39, 68.0 * pulse, gold);
     let score = format!("{}  -  {}", game.score[0], game.score[1]);
-    let sm = measure_text(&score, None, 27, 1.0);
-    draw_text(&score, w * 0.5 - sm.width * 0.5, h * 0.50, 27.0, WHITE);
+    draw_centered(&score, w * 0.5, h * 0.50, 48.0, WHITE);
     let line = if ours {
-        "THE TEAM IS CELEBRATING"
+        "Upgrade time!"
     } else {
-        "NO UPGRADE FOR CONCEDING. GO AND GET IT BACK."
+        "No upgrade for conceding. Go and get it back."
     };
-    let lm = measure_text(line, None, 13, 1.0);
-    draw_text(
-        line,
-        w * 0.5 - lm.width * 0.5,
-        h * 0.57,
-        13.0,
-        Color::from_rgba(201, 220, 208, 255),
-    );
+    draw_centered(line, w * 0.5, h * 0.58, 28.0, WHITE);
     draw_effects(game);
 }
 
@@ -1367,25 +1157,9 @@ pub(super) fn draw_game(game: &Game) {
         }
     }
     if game.possession_note_timer > 0.0 {
-        let label = &game.possession_note;
-        let font = 13.0;
-        let m = measure_text(label, None, font as u16, 1.0);
-        let x = w * 0.5 - m.width * 0.5 - 10.0;
-        let y = 84.0;
-        draw_rectangle(
-            x,
-            y - 17.0,
-            m.width + 20.0,
-            25.0,
-            Color::from_rgba(9, 27, 31, 235),
-        );
-        draw_text(
-            label,
-            x + 10.0,
-            y,
-            font,
-            Color::from_rgba(196, 255, 222, 255),
-        );
+        let ours = game.ball.last_side == Side::Home;
+        let color = team_color(if ours { Side::Home } else { Side::Away });
+        draw_label(&game.possession_note, w * 0.5, 104.0, 26.0, color);
     }
     draw_ball(game.ball.pos);
     if let Some(fake) = &game.fake_ball {
@@ -1407,18 +1181,8 @@ pub(super) fn draw_game(game: &Game) {
     }
     if game.paused {
         overlay();
-        let title = "PAUSED";
-        let m = measure_text(title, None, 42, 1.);
-        draw_text(title, w * 0.5 - m.width * 0.5, h * 0.47, 42., WHITE);
-        let sub = "Press P to return to the match";
-        let sm = measure_text(sub, None, 16, 1.);
-        draw_text(
-            sub,
-            w * 0.5 - sm.width * 0.5,
-            h * 0.53,
-            16.,
-            Color::from_rgba(198, 218, 208, 255),
-        );
+        draw_centered("PAUSED", w * 0.5, h * 0.47, 72., WHITE);
+        draw_centered("Press P to go on", w * 0.5, h * 0.54, 28., WHITE);
     }
     match game.phase {
         Phase::Playing => {}

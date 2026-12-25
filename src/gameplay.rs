@@ -1,6 +1,6 @@
 use super::*;
-use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, update_ai};
-use crate::duel::burst_speed;
+use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, steer, update_ai};
+use crate::dribble;
 use crate::keeper::arm_reach;
 use crate::passing::{DRAG, intercept};
 use macroquad::rand::gen_range;
@@ -131,7 +131,11 @@ fn swept_circle_contact(start: Vec2, end: Vec2, center: Vec2, radius: f32) -> Op
     (closest.distance(center) <= radius).then_some((t, closest))
 }
 
-fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: bool, dt: f32) {
+fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, mut sprint: bool, dt: f32) {
+    if game.players[selected].dribble_timer > 0.0 && game.ball.carrier == Some(selected) {
+        dribble::advance(game, selected, dt);
+        return;
+    }
     if movement.length_squared() <= 0.01 {
         if let Some(target) = game.players[selected].move_target {
             if game.players[selected].pos.distance(target) < 9.0 {
@@ -144,31 +148,39 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: b
         game.players[selected].move_target = None;
     }
     let coming_to_me = game.ball.carrier.is_none() && game.ball.aim_target == Some(selected);
-    if coming_to_me && movement.length_squared() <= 0.01 {
-        // Run onto a pass by yourself unless the player steers.
+    let steering = movement.length_squared() > 0.01 && game.auto_run != Some(movement);
+    if steering {
+        game.auto_run = None;
+    }
+    if coming_to_me && !steering {
+        // Run onto a pass by yourself until the player steers.
         let meet = intercept(game, selected).0;
-        if meet.distance(game.players[selected].pos) > 4.0 {
-            movement = nrm(meet - game.players[selected].pos);
-        }
+        let way = meet - game.players[selected].pos;
+        movement = if way.length() > 6.0 {
+            nrm(way)
+        } else {
+            Vec2::ZERO
+        };
+        sprint |= way.length() > 45.0;
     }
     let player = &mut game.players[selected];
     if player.stun_timer > 0.0 {
-        player.vel = Vec2::ZERO;
+        steer(player, Vec2::ZERO, 1900.0, dt);
         return;
     }
     let free = player.free_sprint > 0.0;
     player.is_sprinting =
         movement.length_squared() > 0.01 && (free || (sprint && player.stamina_now > 2.0));
-    if player.slide_timer <= 0.0 && player.dribble_timer > 0.0 {
-        player.vel = player.dribble_dir * burst_speed(player);
-        player.facing = player.dribble_dir;
-        player.pos = clamp_pitch(player.pos + player.vel * dt, PLAYER_R);
-    } else if player.slide_timer <= 0.0 && movement.length_squared() > 0.01 {
+    let charging = if game.tackle_charge.is_some() {
+        0.8
+    } else {
+        1.0
+    };
+    if player.slide_timer <= 0.0 && movement.length_squared() > 0.01 {
         movement = nrm(movement);
         let can_sprint = player.is_sprinting;
-        player.vel = movement * player_speed(player) * if can_sprint { 1.5 } else { 1. };
-        player.facing = movement;
-        player.pos = clamp_pitch(player.pos + player.vel * dt, PLAYER_R);
+        let pace = charging * if can_sprint { 1.45 } else { 1. };
+        steer(player, movement * player_speed(player) * pace, 1900.0, dt);
         if can_sprint && !free {
             player.stamina_now = (player.stamina_now - 29. * player.fatigue() * dt).max(0.);
         } else {
@@ -176,7 +188,7 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, sprint: b
                 (player.stamina_now + 10. * (1.0 + player.recovery) * dt).min(100.);
         }
     } else if player.slide_timer <= 0.0 {
-        player.vel = Vec2::ZERO;
+        steer(player, Vec2::ZERO, 1900.0, dt);
         player.stamina_now = (player.stamina_now + 13. * (1.0 + player.recovery) * dt).min(100.);
     }
 }
@@ -226,6 +238,7 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
     }
     diagnostics::sample(game, dt);
     let controlled = (!game.autoplay).then_some(game.selected);
+    game.last_movement = movement;
     if let Some(selected) = controlled {
         // Frozen Moment: the player with the ball keeps their own full speed.
         let p = &game.players[selected];
@@ -237,12 +250,8 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
 
     if let Some(carrier) = game.ball.carrier {
         let p = &game.players[carrier];
-        let direction = if p.vel.length_squared() > 1. {
-            nrm(p.vel)
-        } else {
-            p.facing
-        };
-        game.ball.pos = p.pos + nrm(direction) * (PLAYER_R + BALL_R - p.control * 0.25);
+        let direction = Vec2::from_angle(dribble::ball_turn(p)).rotate(p.facing);
+        game.ball.pos = p.pos + direction * (PLAYER_R + BALL_R - p.control * 0.25);
         game.ball.vel = p.vel;
     } else {
         move_ball(game, dt);
@@ -387,7 +396,7 @@ fn cross_goal_line(game: &mut Game, previous: Vec2, bounce: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controls::release_aim;
+    use crate::controls::{planned_kick, release_aim};
 
     const DT: f32 = 0.66 / 60.0;
 
@@ -404,9 +413,8 @@ mod tests {
     }
 
     fn shoot(game: &mut Game, direction: Vec2) {
-        game.charge = 0.7;
-        game.aim_anchor = game.players[0].pos + direction * 200.0;
-        release_aim(game, game.players[0].pos + direction * 200.0);
+        let to = game.players[0].pos + direction * 200.0;
+        game.kick(0, Kick::shot(to, 660.0));
     }
 
     fn run(game: &mut Game, movement: Vec2, frames: usize) {
@@ -444,40 +452,83 @@ mod tests {
         }
     }
 
+    const GOAL: Vec2 = vec2(1245.0, 400.0);
+
     #[test]
-    fn a_pass_pulled_into_space_is_run_onto_without_touching_the_keys() {
+    fn clicking_the_goal_shoots_and_clicking_anywhere_else_passes_there() {
         let mut game = striker_at(vec2(500.0, 400.0));
         game.players[2].pos = vec2(520.0, 600.0);
-        game.hovered_receiver = Some(2);
-        release_aim(&mut game, vec2(720.0, 560.0));
-        assert!(game.ball.through && game.selected == 2);
-        run(&mut game, Vec2::ZERO, 150);
-        assert_eq!(game.ball.carrier, Some(2));
-        assert!(game.players[2].pos.x > 600.0);
+        game.players[1].pos = vec2(1130.0, 410.0);
+        let kick = |game: &Game, x: f32, y: f32| planned_kick(game, vec2(x, y)).unwrap();
+        assert!(kick(&game, GOAL.x, GOAL.y).shot);
+        // On a teammate it goes to their feet, even right in front of goal.
+        let feet = kick(&game, 1132.0, 412.0);
+        assert!(feet.receiver == Some(1) && !feet.through);
+        // Anywhere else it goes to that spot, for whoever gets there first.
+        let space = kick(&game, 700.0, 560.0);
+        assert!(space.receiver == Some(2) && space.through);
+        assert_eq!(space.to, vec2(700.0, 560.0));
+        // Only the selected player can kick.
+        game.selected = 3;
+        assert!(planned_kick(&game, GOAL).is_none());
     }
 
     #[test]
-    fn dragging_the_mouse_while_charging_curls_the_shot() {
-        for (first, curled) in [(vec2(1240.0, 400.0), false), (vec2(1240.0, 250.0), true)] {
-            let mut game = striker_at(vec2(800.0, 400.0));
-            game.charge = 0.7;
-            game.aim_anchor = first;
-            release_aim(&mut game, vec2(1240.0, 400.0));
-            assert_eq!(game.ball.curled, curled);
-            // It starts toward where the mouse was first.
-            assert_eq!(game.ball.vel.y < -20.0, curled);
+    fn the_receiver_runs_onto_a_pass_while_the_old_movement_key_is_still_down() {
+        for keys in [Vec2::ZERO, vec2(-1.0, 0.0)] {
+            let mut game = striker_at(vec2(500.0, 400.0));
+            game.players[2].pos = vec2(520.0, 600.0);
+            run(&mut game, keys, 1);
+            release_aim(&mut game, vec2(720.0, 560.0));
+            assert!(game.ball.through && game.selected == 2);
+            for _ in 0..180 {
+                if game.ball.carrier.is_none() {
+                    run(&mut game, keys, 1);
+                }
+            }
+            assert_eq!(game.ball.carrier, Some(2));
+            assert!(game.players[2].pos.x > 600.0);
         }
     }
 
     #[test]
-    fn a_fast_player_reaches_their_own_knock_on() {
+    fn steering_after_a_pass_takes_over_from_the_automatic_run() {
         let mut game = striker_at(vec2(500.0, 400.0));
-        game.players[0].stats.speed = 8.0;
-        assert!(crate::duel::knock_on(&mut game, 0, vec2(1.0, 0.0)));
-        run(&mut game, vec2(1.0, 0.0), 10);
-        assert_eq!(game.ball.carrier, None);
-        run(&mut game, vec2(1.0, 0.0), 140);
-        assert_eq!(game.ball.carrier, Some(0));
+        game.players[2].pos = vec2(520.0, 600.0);
+        release_aim(&mut game, vec2(720.0, 560.0));
+        run(&mut game, vec2(0.0, 1.0), 30);
+        assert!(game.players[2].pos.y > 640.0);
+    }
+
+    #[test]
+    fn a_teammate_answers_a_call_for_the_ball() {
+        let mut game = striker_at(vec2(500.0, 400.0));
+        game.players[1].pos = vec2(560.0, 200.0);
+        game.selected = 1;
+        let point = vec2(760.0, 220.0);
+        game.players[1].move_target = Some(point);
+        game.call = Some(Call { point, life: 2.0 });
+        for _ in 0..250 {
+            if game.ball.carrier != Some(1) {
+                run(&mut game, Vec2::ZERO, 1);
+            }
+        }
+        assert_eq!(game.ball.carrier, Some(1));
+        assert!(game.call.is_none() && game.players[1].pos.x > 640.0);
+    }
+
+    #[test]
+    fn dragging_the_mouse_curls_a_shot_only_with_the_upgrade() {
+        for upgrade in [0.0, 20.0] {
+            let mut game = striker_at(vec2(800.0, 400.0));
+            game.players[0].shot_curve = upgrade;
+            game.charge = 0.7;
+            game.aim_anchor = vec2(1240.0, 250.0);
+            release_aim(&mut game, GOAL);
+            assert_eq!(game.ball.curled, upgrade > 0.0);
+            // It starts toward where the mouse was first.
+            assert_eq!(game.ball.vel.y < -20.0, upgrade > 0.0);
+        }
     }
 
     #[test]

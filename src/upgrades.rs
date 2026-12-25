@@ -78,12 +78,12 @@ const CARDS: &[Upgrade] = &[
     ),
     stats(
         "Bending Finish",
-        "+1 Shot. Shots can curl further.",
+        "+1 Shot. Unlocks curled shots: drag sideways while you aim.",
         false,
         S::Shot,
         |p| {
             add(&mut p.stats.shot, 1.0);
-            p.shot_curve += 8.0;
+            p.shot_curve += 20.0;
         },
     ),
     stats(
@@ -140,13 +140,13 @@ const CARDS: &[Upgrade] = &[
         },
     ),
     stats(
-        "Head Up",
-        "+1 Vision. Passes can curl further.",
+        "Bending Passes",
+        "+1 Vision. Unlocks passes that bend around opponents.",
         false,
         S::Vision,
         |p| {
             add(&mut p.stats.vision, 1.0);
-            p.pass_curve += 8.0;
+            p.pass_curve += 18.0;
         },
     ),
     stats(
@@ -514,6 +514,7 @@ pub(super) fn upgrade_target(game: &mut Game, target: usize) {
 pub(super) fn next_match(game: &mut Game) {
     game.stage += 1;
     game.win_pick = false;
+    game.skill[1] = ai::Skill::opponents(game.stage);
     game.score = [0, 0];
     game.time_left = 180.0;
     game.overtime = false;

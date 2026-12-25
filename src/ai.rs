@@ -2,11 +2,12 @@
 //! to the best one; defenders split into one presser, one cover and markers.
 use super::*;
 use crate::abilities::update_abilities;
-use crate::duel::{
-    ai_slides, burst_dribble, burst_speed, knock_on, resolve_slides, update_pressure,
-};
+use crate::dribble::{self, knock_on};
+use crate::duel::{ai_slides, resolve_slides, update_pressure};
 use crate::keeper::update_keeper;
-use crate::passing::{arc_point, intercept, plan_pass, travel_time};
+use crate::passing::{
+    arc_point, ball_time, intercept, pass_safety, pass_speed, plan_pass, through_speed, travel_time,
+};
 use macroquad::rand::gen_range;
 
 const CENTER_Y: f32 = H * 0.5;
@@ -39,6 +40,52 @@ impl Default for Weights {
             box_run: 0.9,
             pass_threshold: 0.62,
         }
+    }
+}
+
+/// How good a computer team is with and without the ball, each from 0 to 1.
+/// Difficulty is set here: every reaction time and mistake below follows from it.
+#[derive(Clone, Copy)]
+pub(super) struct Skill {
+    pub(super) attack: f32,
+    pub(super) defence: f32,
+}
+
+impl Skill {
+    pub(super) fn teammates() -> Self {
+        Self {
+            attack: 0.60,
+            defence: 0.50,
+        }
+    }
+
+    /// The other team in match `stage` of the run.
+    pub(super) fn opponents(stage: usize) -> Self {
+        let level = 0.35 + 0.065 * (stage as f32 - 1.0);
+        Self {
+            attack: level,
+            defence: level,
+        }
+    }
+
+    // Seconds between a defender's looks at what the attack is doing.
+    fn reaction(&self) -> f32 {
+        0.44 - 0.34 * self.defence
+    }
+
+    // Seconds before defenders read where a pass is going.
+    fn pass_reading(&self) -> f32 {
+        0.55 - 0.45 * self.defence
+    }
+
+    // How far off their opponent a marker stands.
+    fn marking_gap(&self) -> f32 {
+        80.0 - 55.0 * self.defence
+    }
+
+    // How far off the ball carrier the presser stands.
+    fn pressing_gap(&self) -> f32 {
+        48.0 - 34.0 * self.defence
     }
 }
 
@@ -139,15 +186,20 @@ fn formation_of(game: &Game, side: Side) -> usize {
     }
 }
 
+/// Change velocity by at most `grip` per second, so nobody turns on the spot.
+pub(super) fn steer(p: &mut Player, wanted: Vec2, grip: f32, dt: f32) {
+    p.vel += (wanted - p.vel).clamp_length_max(grip * dt);
+    if p.vel.length() > 15.0 {
+        p.facing = nrm(p.vel);
+    }
+    p.pos = clamp_pitch(p.pos + p.vel * dt, PLAYER_R * 0.92);
+}
+
 pub(super) fn move_toward(p: &mut Player, target: Vec2, speed: f32, dt: f32) {
     let delta = target - p.pos;
-    if delta.length() > 3. {
-        p.vel = nrm(delta) * speed;
-        p.facing = nrm(delta);
-        p.pos += p.vel * dt;
-    } else {
-        p.vel = Vec2::ZERO;
-    }
+    // Slow down on arrival instead of overshooting and coming back.
+    let speed = speed.min(delta.length() * 9.0);
+    steer(p, delta.normalize_or_zero() * speed, 1500.0, dt);
 }
 
 // Distance from the straight line a-b to the nearest outfield opponent of `side`.
@@ -199,7 +251,7 @@ fn support_spot(game: &Game, i: usize, ball: Vec2) -> Vec2 {
     let rate = |spot: Vec2| {
         let crowding: f32 = teammates
             .iter()
-            .map(|mate| (1.0 - mate.distance(spot) / 190.0).max(0.0))
+            .map(|mate| (1.0 - mate.distance(spot) / 215.0).max(0.0))
             .sum();
         let range = spot.distance(ball);
         let out_of_range = ((range - 430.0) / 200.0).max(0.0) + ((130.0 - range) / 100.0).max(0.0);
@@ -263,6 +315,7 @@ fn defensive_orders(
     controlled: Option<usize>,
 ) -> Vec<Order> {
     let goal = own_goal(side);
+    let skill = game.skill[side.idx()];
     let ours = |i: usize| {
         let p = &game.players[i];
         p.side == side && !p.keeper && p.stun_timer <= 0.0
@@ -293,13 +346,13 @@ fn defensive_orders(
         controlled.is_some_and(|c| ours(c) && game.players[c].pos.distance(focus) < 85.0);
     if !human_presses {
         let target = if game.ball.carrier.is_some() {
-            focus + nrm(goal - focus) * 18.0
+            focus + nrm(goal - focus) * skill.pressing_gap()
         } else {
             focus
         };
         give(target, focus_player, true, false);
     }
-    let depth = (focus.distance(goal) * 0.5).min(135.0);
+    let depth = (focus.distance(goal) * 0.5).min(165.0);
     give(focus + nrm(goal - focus) * depth, None, false, true);
 
     let mut threats: Vec<usize> = (0..10)
@@ -313,11 +366,18 @@ fn defensive_orders(
     for t in threats {
         let pos = game.players[t].pos;
         // Goal side of the opponent and a step toward the ball.
-        let tight = pos + nrm(goal - pos) * 34.0 + nrm(focus - pos) * 16.0;
+        let tight =
+            pos + nrm(goal - pos) * skill.marking_gap() + nrm(focus - pos) * 30.0 * skill.defence;
         // Far from goal, guard the space in front of goal instead of following.
         let far = ((pos.distance(goal) - W * 0.45) / (W * 0.25)).clamp(0.0, 1.0);
-        let zone = vec2((goal.x + focus.x) * 0.5, pos.y);
-        give(tight.lerp(zone, far * 0.7), Some(t), false, false);
+        // That space is narrow: protect the middle, and leave the wings.
+        let zone = vec2(
+            goal.x + (focus.x - goal.x) * 0.35,
+            pos.y + (CENTER_Y - pos.y) * 0.4,
+        );
+        // Weaker teams hold their shape more than they follow anyone.
+        let loose = (far * 0.7).max(0.8 - 0.6 * skill.defence);
+        give(tight.lerp(zone, loose), Some(t), false, false);
     }
     orders
 }
@@ -394,10 +454,11 @@ fn ai_shoot(game: &mut Game, i: usize, plan: &ShotPlan) {
     let p = &game.players[i];
     let pos = p.pos;
     let speed = 470.0 + p.stats.shot * 24.0 + p.composed_pace();
+    let error = 30.0 - 24.0 * game.skill[p.side.idx()].attack;
     let kick = Kick {
         bow: plan.bow,
         full_power: pos.distance(plan.point) > 220.0,
-        ..Kick::shot(plan.point + vec2(0.0, gen_range(-14.0, 14.0)), speed)
+        ..Kick::shot(plan.point + vec2(0.0, gen_range(-error, error)), speed)
     };
     game.kick(i, kick);
     let phrases = ["HAVE A GO!", "TOP BINS!", "LET IT FLY!", "WHY NOT?!"];
@@ -425,20 +486,74 @@ fn try_knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
         && knock_on(game, i, direction)
 }
 
-// Shoot, pass, burst away or dribble. Returns where to run, or None after a kick.
+/// Play the pass the player asked for, if it is on. Returns true after a kick.
+pub(super) fn answer_call(game: &mut Game, i: usize) -> bool {
+    let Some(point) = game.call.as_ref().map(|c| c.point) else {
+        return false;
+    };
+    let (p, me) = (&game.players[i], &game.players[game.selected]);
+    if game.hold_time < 0.12 || i == game.selected || p.side == Side::Away {
+        return false;
+    }
+    let through = me.pos.distance(point) > PLAYER_R * 2.5;
+    let to = if through {
+        point
+    } else {
+        me.pos + me.vel * 0.2
+    };
+    let speed = if through {
+        through_speed(p, me, to)
+    } else {
+        pass_speed(p, p.pos.distance(to), 240.0)
+    };
+    let curl = p.max_curl(false);
+    let safety = |bow: f32| pass_safety(game, i, game.selected, to, bow, speed);
+    let bow = [0.0, -curl, curl]
+        .into_iter()
+        .max_by(|a, b| safety(*a).total_cmp(&safety(*b)))
+        .unwrap_or(0.0);
+    let reachable = travel_time(me, to) < ball_time(speed, p.pos.distance(to)) + 0.5;
+    if safety(bow) < 0.35 || !reachable {
+        return false;
+    }
+    let pos = p.pos;
+    let kick = Kick {
+        to,
+        speed,
+        bow,
+        shot: false,
+        full_power: false,
+        receiver: Some(game.selected),
+        through,
+    };
+    game.kick(i, kick);
+    game.phrase("YOURS!", Some(i), pos, WHITE);
+    true
+}
+
+// Shoot, pass, burst away or dribble.
+// Returns where to run, or None after a kick.
 pub(super) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
     let p = &game.players[i];
     let (side, pos) = (p.side, p.pos);
+    let called = game.call.is_some() && side == Side::Home;
+    if called && answer_call(game, i) {
+        return None;
+    }
+    let p = &game.players[i];
     if p.decision_timer > 0.0 {
         return Some(p.run_target);
     }
     let from_range = p.has(Ability::TotalFootball);
     let may_shoot = !p.keeper || from_range;
-    game.players[i].decision_timer = gen_range(0.16, 0.28);
+    game.players[i].decision_timer =
+        gen_range(0.18, 0.32) + 0.20 * (1.0 - game.skill[side.idx()].attack);
     let strain = game.strain();
     let angle = open_angle(side, pos);
     let distance = pos.distance(target_goal(side));
-    if may_shoot && distance < if from_range { 600.0 } else { 400.0 } {
+    // Take a touch first, unless someone is already closing in.
+    let settling = game.hold_time < 0.35 && strain < 0.3;
+    if may_shoot && !called && distance < if from_range { 600.0 } else { 400.0 } {
         let plan = plan_shot(game, i);
         let good = plan.clear > 24.0 && (angle > 0.62 || (angle > 0.38 && gen_range(0, 10) < 3));
         let last_chance = distance < 330.0 && angle > 0.30 && strain > 0.60 && plan.clear > 18.0;
@@ -448,7 +563,8 @@ pub(super) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
         }
     }
     let must_release = game.corner_time > 1.0 || game.hold_time > 4.0;
-    if let Some(plan) = plan_pass(game, i, must_release) {
+    let passing = must_release || (!called && !settling);
+    if let Some(plan) = plan_pass(game, i, must_release).filter(|_| passing) {
         let threshold =
             game.weights[side.idx()].pass_threshold - 0.50 * strain - 0.05 * game.hold_time;
         if must_release || plan.score > threshold {
@@ -463,7 +579,9 @@ pub(super) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
             } else {
                 (&["HERE YOU GO!", "1-2!", "KEEP IT MOVING!"], WHITE)
             };
-            game.phrase(phrases[gen_range(0, phrases.len())], Some(i), pos, color);
+            if gen_range(0, 3) == 0 {
+                game.phrase(phrases[gen_range(0, phrases.len())], Some(i), pos, color);
+            }
             return None;
         }
     }
@@ -472,7 +590,7 @@ pub(super) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
         return None;
     }
     if strain > 0.50 && game.players[i].stamina_now > 35.0 {
-        burst_dribble(game, i, direction);
+        dribble::start(game, i, direction);
     }
     game.players[i].run_target = pos + direction * 130.0;
     Some(game.players[i].run_target)
@@ -509,6 +627,15 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
         p.run_timer = (p.run_timer - dt).max(0.0);
         p.is_sprinting = false;
     }
+    if let Some(call) = &mut game.call {
+        call.life -= dt;
+        if call.life <= 0.0 {
+            game.call = None;
+            if let Some(c) = game.ball.carrier {
+                game.phrase("NO ROOM!", Some(c), game.players[c].pos, WHITE);
+            }
+        }
+    }
     let carrier = game.ball.carrier;
     let attacking_side = carrier.map_or(game.ball.last_side, |c| game.players[c].side);
     let receiver = game.ball.aim_target.filter(|_| carrier.is_none());
@@ -518,9 +645,10 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
     let chaser = |side| first_to_ball(game, side, controlled).filter(|_| carrier.is_none());
     let (attack_chaser, defence_chaser) = (chaser(attacking_side), chaser(defending_side));
     let play = focus_player.map_or(game.ball.pos, |i| game.players[i].pos);
+    let skill = game.skill[defending_side.idx()];
     // Defenders need a moment to see where a pass is going.
     let press_point = match defence_chaser {
-        Some((_, point)) if game.ball.age > 0.12 => point,
+        Some((_, point)) if game.ball.age > skill.pass_reading() => point,
         _ => play,
     };
     let mut orders = defensive_orders(game, defending_side, press_point, focus_player, controlled);
@@ -540,7 +668,7 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
             continue;
         }
         if p.stun_timer > 0.0 {
-            game.players[i].vel = Vec2::ZERO;
+            steer(&mut game.players[i], Vec2::ZERO, 1500.0, dt);
             continue;
         }
         let (side, pos, role) = (p.side, p.pos, p.role);
@@ -572,12 +700,19 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
             let spot = game.players[i].run_target;
             if nearest_opponent_to(game, side, pos) > 145.0 {
                 let words = ["I'M OPEN!", "OVER HERE!", "GIMME THAT!", "IN BEHIND!"];
-                chatter(game, i, &words, 0.16, WHITE, dt);
+                chatter(game, i, &words, 0.05, WHITE, dt);
             }
             spot
         } else if let Some(order) = orders.iter().find(|o| o.player == i) {
             urgent = order.pressing;
-            order.target
+            let (target, pressing) = (order.target, order.pressing);
+            // They act on their last look, so a quick change of direction beats them.
+            let p = &mut game.players[i];
+            if p.run_timer <= 0.0 {
+                p.run_target = target;
+                p.run_timer = skill.reaction() * if pressing { 0.45 } else { 1.0 };
+            }
+            p.run_target
         } else {
             shape_target(i, play, formation_of(game, side), false)
         };
@@ -601,7 +736,7 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
                 game,
                 i,
                 &words,
-                0.12,
+                0.03,
                 Color::from_rgba(220, 242, 255, 255),
                 dt,
             );
@@ -630,15 +765,13 @@ pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
             p.stamina_now = (p.stamina_now + 12.0 * (1.0 + p.recovery) * dt).min(100.0);
         }
         if carrying && p.dribble_timer > 0.0 {
-            let burst_target = clamp_pitch(p.pos + p.dribble_dir * 200.0, PLAYER_R);
-            let speed = burst_speed(p);
-            move_toward(p, burst_target, speed, dt);
+            dribble::advance(game, i, dt);
             continue;
         }
         let pace = match (carrying, p.is_sprinting) {
             (true, true) => 1.20,
             (true, false) => 0.93,
-            (false, true) => 1.38,
+            (false, true) => 1.30,
             (false, false) => 1.0,
         };
         let waiting_to_cross = carrying && is_wide_attack(side, pos) && strain > 110.0;
