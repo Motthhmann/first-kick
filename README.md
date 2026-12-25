@@ -1,6 +1,6 @@
 # Five-a-side Roguelite prototype
 
-Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.7.0.0`.
+Five-a-side soccer roguelite prototype in Rust and Macroquad. The current game label is `five_a_side_roguelite_1.7.1.0`.
 
 ## Run
 
@@ -30,6 +30,7 @@ You only ever control the player with the yellow ring. The bar at the bottom of 
 **With the ball**
 
 - **Left click, aim, let go.** Point at the goal to shoot; holding longer shoots harder. Point anywhere else to pass there: on a teammate it goes to their feet, and into space the teammate who gets there first runs onto it. The label and the ring show who that is before you let go. Let go on your own player to cancel.
+- Passes home in on teammates and shots home in on goal, more so the higher the Pass or Shot stat. A pass from the wing into the box is a cross: it flies over defenders, for longer with a better Pass stat.
 - Control moves to the receiver, who runs to the ball alone until you press a different movement key.
 - **Right click** does a skill move toward the cursor: a burst when the way is clear, a roulette around one defender, or a zigzag past several. It costs stamina and lowers the pressure bar, and slides miss during a roulette or zigzag. **While sprinting** it knocks the ball ahead to race for instead.
 - With a curl upgrade, **drag sideways while aiming** a shot to bend it.

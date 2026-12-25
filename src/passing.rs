@@ -122,6 +122,54 @@ pub(super) fn pass_safety(
     ((margin + 0.05) / 0.30).clamp(0.0, 1.0)
 }
 
+/// Turn a kicked ball toward its target: passes toward the receiver, shots back
+/// inside the posts. Better passers and shooters get more of it.
+pub(super) fn home_in(game: &mut Game, dt: f32) {
+    let ball = &game.ball;
+    // A curling or swerving ball already has a path of its own.
+    let Some(kicker) = ball
+        .kicker
+        .filter(|_| ball.bend_to.is_none() && !ball.wobble)
+    else {
+        return;
+    };
+    let skill = &game.players[kicker].stats;
+    let (to_target, rate) = if ball.is_shot {
+        let side = ball.last_side.sign();
+        let ahead = W * 0.5 + side * (W * 0.5 - 32.0) - ball.pos.x;
+        if ahead * side <= 0.0 || ball.vel.x * side <= 0.0 {
+            return;
+        }
+        let y = ball.pos.y + ball.vel.y / ball.vel.x * ahead;
+        let inside = H * 0.15 - BALL_R * 2.0;
+        let y = y.clamp(H * 0.5 - inside, H * 0.5 + inside);
+        (vec2(ahead, y - ball.pos.y), 0.07 * skill.shot)
+    } else if let Some(receiver) = ball.aim_target {
+        let r = &game.players[receiver];
+        let gap = r.pos.distance(ball.pos);
+        let strength = if ball.is_cross { 1.6 } else { 1.0 };
+        // Into space the pull starts late, or it would drag the ball back to where
+        // the runner set off from.
+        let range = if ball.through {
+            30.0 + 7.0 * skill.pass
+        } else {
+            (60.0 + 16.0 * skill.pass) * strength
+        };
+        if gap > range {
+            return;
+        }
+        (r.pos - ball.pos, 0.30 * skill.pass * strength)
+    } else {
+        return;
+    };
+    let off = ball.vel.angle_between(to_target);
+    // Never turn a ball around that has already gone past.
+    if off.abs() < 1.4 {
+        let turn = off.clamp(-rate * dt, rate * dt);
+        game.ball.vel = Vec2::from_angle(turn).rotate(game.ball.vel);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct PassPlan {
     pub(super) receiver: usize,

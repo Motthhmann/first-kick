@@ -68,7 +68,7 @@ const CARDS: &[Upgrade] = &[
     // ---- Quality 1, outfield
     stats(
         "Driven Finish",
-        "+1 Shot. Shots are hit harder.",
+        "+1 Shot. Harder shots that home in on goal more.",
         false,
         S::Shot,
         |p| {
@@ -98,7 +98,7 @@ const CARDS: &[Upgrade] = &[
     ),
     stats(
         "Crisp Passing",
-        "+1 Pass. Passes are hit harder.",
+        "+1 Pass. Harder passes that home in on teammates more.",
         false,
         S::Pass,
         |p| {

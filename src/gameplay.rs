@@ -2,7 +2,7 @@ use super::*;
 use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, steer, update_ai};
 use crate::dribble;
 use crate::keeper::arm_reach;
-use crate::passing::{DRAG, intercept};
+use crate::passing::{DRAG, home_in, intercept};
 use macroquad::rand::gen_range;
 
 // Close the match and return the phase that comes next: a better upgrade pick
@@ -260,6 +260,7 @@ pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
 
 fn move_ball(game: &mut Game, dt: f32) {
     let previous = game.ball.pos;
+    home_in(game, dt);
     let ball = &mut game.ball;
     ball.age += dt;
     if let Some(target) = ball.bend_to {
@@ -308,6 +309,10 @@ fn touch_players(game: &mut Game, previous: Vec2) {
     for (i, p) in game.players.iter().enumerate() {
         // A kicker cannot touch the ball again until it has left their feet.
         if p.kick_timer > 0.0 || (p.stun_timer > 0.0 && !p.keeper) {
+            continue;
+        }
+        let over = game.ball.flying().is_some() && !p.keeper;
+        if over && game.ball.aim_target != Some(i) {
             continue;
         }
         let extra = if p.keeper && game.ball.is_shot && !game.ball.keeper_checked {
@@ -528,6 +533,59 @@ mod tests {
             assert_eq!(game.ball.curled, upgrade > 0.0);
             // It starts toward where the mouse was first.
             assert_eq!(game.ball.vel.y < -20.0, upgrade > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_cross_goes_over_a_defender_who_would_block_a_ground_pass() {
+        // The same ball, from the wing and from midfield, with a defender on the line.
+        for (from, arrives) in [(vec2(1060.0, 130.0), true), (vec2(620.0, 130.0), false)] {
+            let mut game = striker_at(from + vec2(0.0, 270.0));
+            game.selected = 2;
+            game.players[2].pos = from;
+            game.players[2].stats.pass = 8.0;
+            game.players[8].pos = from + vec2(0.0, 110.0);
+            game.ball.carrier = Some(2);
+            let to = game.players[0].pos;
+            release_aim(&mut game, to);
+            for _ in 0..200 {
+                if game.ball.carrier.is_none() {
+                    run(&mut game, Vec2::ZERO, 1);
+                }
+            }
+            assert_eq!(game.ball.carrier == Some(0), arrives, "from {from}");
+        }
+    }
+
+    #[test]
+    fn better_players_get_more_homing() {
+        // A shot aimed just wide, and a pass aimed beside a teammate.
+        let drift = |stat: f32, shot: bool| {
+            let mut game = striker_at(vec2(800.0, 400.0));
+            game.autoplay = true;
+            game.players[0].stats.shot = stat;
+            game.players[0].stats.pass = stat;
+            game.players[1].pos = vec2(1000.0, 400.0);
+            let mut kick = Kick::shot(vec2(1248.0, 560.0), 600.0);
+            if !shot {
+                kick = Kick {
+                    to: vec2(1000.0, 460.0),
+                    speed: 400.0,
+                    shot: false,
+                    receiver: Some(1),
+                    ..kick
+                };
+            }
+            game.kick(0, kick);
+            let before = game.ball.vel;
+            for _ in 0..20 {
+                home_in(&mut game, DT);
+                game.ball.pos += game.ball.vel * DT;
+            }
+            before.angle_between(game.ball.vel).abs()
+        };
+        for shot in [true, false] {
+            assert!(drift(9.0, shot) > drift(3.0, shot) + 0.01);
         }
     }
 

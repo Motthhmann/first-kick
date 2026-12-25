@@ -349,11 +349,22 @@ struct Ball {
     curled: bool,
     through: bool,
     is_cross: bool,
+    // A cross flies over everyone but its receiver and the keepers for this far.
+    flight: f32,
     // Knuckleball, and whether the keeper falls for its fake twin.
     wobble: bool,
     fools_keeper: bool,
     slow_motion: bool,
     banks: bool,
+}
+
+impl Ball {
+    // How far through its flight a cross is, from 0 to 1. None on the ground.
+    fn flying(&self) -> Option<f32> {
+        let share = self.kick_pos.distance(self.pos) / self.flight.max(1.0);
+        let loose = self.carrier.is_none() && self.aim_target.is_some();
+        (loose && self.flight > 0.0 && share < 1.0).then_some(share)
+    }
 }
 
 impl Default for Ball {
@@ -374,6 +385,7 @@ impl Default for Ball {
             curled: false,
             through: false,
             is_cross: false,
+            flight: 0.,
             wobble: false,
             fools_keeper: false,
             slow_motion: false,
@@ -808,6 +820,8 @@ impl Game {
         p.kick_timer = 0.28;
         p.facing = direction;
         let curled = bow.abs() > 0.02;
+        // Weak crosses drop early, where a defender can reach them.
+        let carry = (0.25 + 0.07 * p.stats.pass).min(0.9);
         let team = &mut self.stats.teams[p.side.idx()];
         if kick.shot {
             team.shots += 1;
@@ -830,6 +844,11 @@ impl Game {
             curled,
             through: kick.through,
             is_cross,
+            flight: if is_cross {
+                p.pos.distance(kick.to) * carry
+            } else {
+                0.0
+            },
             wobble: knuckles,
             fools_keeper: chaos && gen_range(0, 2) == 0,
             slow_motion: kick.shot && self.match_speed < 1.0,

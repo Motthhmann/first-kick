@@ -10,11 +10,11 @@ use crate::upgrades::{next_match, title_of, upgrade_apply, upgrade_target};
 
 // Each layout is defined once and used for both drawing and clicking.
 pub(super) fn formation_button() -> Rect {
-    Rect::new(W - 242.0, 80.0, 230.0, 38.0)
+    Rect::new(W - 412.0, 3.0, 190.0, 28.0)
 }
 
 pub(super) fn switch_button() -> Rect {
-    Rect::new(W - 242.0, 124.0, 230.0, 38.0)
+    Rect::new(W - 216.0, 3.0, 204.0, 28.0)
 }
 
 fn card_row(i: usize, count: f32, width: f32, gap: f32, y: f32, height: f32) -> Rect {
@@ -650,7 +650,7 @@ fn draw_hud(game: &Game, w: f32) {
         (switch_button(), format!("E  Switch {switch_mode}")),
     ] {
         draw_button_panel(area, mouse);
-        draw_text(&text, area.x + 12.0, area.y + 26.0, 19.0, WHITE);
+        draw_text(&text, area.x + 10.0, area.y + 20.0, 18.0, WHITE);
     }
 
     // What the mouse does right now, instead of every control at once.
@@ -1161,7 +1161,23 @@ pub(super) fn draw_game(game: &Game) {
         let color = team_color(if ours { Side::Home } else { Side::Away });
         draw_label(&game.possession_note, w * 0.5, 104.0, 26.0, color);
     }
-    draw_ball(game.ball.pos);
+    // A cross rises off its shadow and comes down again.
+    let height = game
+        .ball
+        .flying()
+        .map_or(0.0, |s| (s * std::f32::consts::PI).sin() * 38.0);
+    if height > 0.0 {
+        let shade = Color::from_rgba(7, 22, 18, 120);
+        draw_ellipse(
+            game.ball.pos.x,
+            game.ball.pos.y,
+            BALL_R,
+            BALL_R * 0.7,
+            0.0,
+            shade,
+        );
+    }
+    draw_ball(game.ball.pos - vec2(0.0, height));
     if let Some(fake) = &game.fake_ball {
         draw_ball(fake.pos);
     }

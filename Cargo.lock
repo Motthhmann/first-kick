@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "five_a_side_roguelite"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "macroquad",
 ]

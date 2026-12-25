@@ -21,9 +21,9 @@ const TACKLE_CHARGE_TIME: f32 = 0.45;
 // A teammate this close to the cursor gets the ball to their feet.
 const FEET_RANGE: f32 = PLAYER_R * 2.4;
 
-// Pointing at the goal or just in front of it means a shot.
+// Pointing at the goal means a shot. The space in front of it is for passes.
 fn aims_at_goal(cursor: Vec2) -> bool {
-    cursor.x > W - 32.0 - 130.0 && (cursor.y - H * 0.5).abs() < H * 0.15 + 30.0
+    cursor.x > W - 32.0 - 55.0 && (cursor.y - H * 0.5).abs() < H * 0.15 + 30.0
 }
 
 // Who a pass to the cursor is for: the teammate under it, or else whoever gets
