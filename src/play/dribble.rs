@@ -1,10 +1,10 @@
 //! Skill moves on the ball. The defenders ahead decide the move: none gives a
 //! burst, one a roulette around them, two or more a zigzag between them. The
 //! path is steered around where each defender is now, not where they were.
-use super::*;
 use crate::abilities::on_burst;
 use crate::ai::{clamp_pitch, nrm, player_speed, steer};
 use crate::duel::max_pressure;
+use crate::*;
 use macroquad::rand::gen_range;
 use std::f32::consts::TAU;
 
@@ -14,7 +14,7 @@ const RECHARGE: f32 = 0.48;
 const GATE: f32 = 64.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Move {
+pub(crate) enum Move {
     Burst,
     Roulette,
     Zigzag,
@@ -65,7 +65,7 @@ fn gates(game: &Game, i: usize, direction: Vec2) -> Vec<(usize, f32)> {
 }
 
 /// Start a skill move toward `direction`. Costs stamina and shakes off pressure.
-pub(super) fn start(game: &mut Game, i: usize, direction: Vec2) -> bool {
+pub(crate) fn start(game: &mut Game, i: usize, direction: Vec2) -> bool {
     let relief = max_pressure(&game.players[i]) * 0.35;
     let gates = gates(game, i, direction);
     let p = &mut game.players[i];
@@ -90,7 +90,7 @@ pub(super) fn start(game: &mut Game, i: usize, direction: Vec2) -> bool {
 }
 
 /// Move a player who is in the middle of a skill move.
-pub(super) fn advance(game: &mut Game, i: usize, dt: f32) {
+pub(crate) fn advance(game: &mut Game, i: usize, dt: f32) {
     let direction = game.players[i].dribble_dir;
     let mut heading = direction;
     if let Some(&(defender, side)) = game.players[i].gates.first() {
@@ -138,7 +138,7 @@ fn progress(p: &Player) -> f32 {
 }
 
 /// Where the ball sits relative to the direction the carrier runs in.
-pub(super) fn ball_turn(p: &Player) -> f32 {
+pub(crate) fn ball_turn(p: &Player) -> f32 {
     if p.dribble_timer <= 0.0 {
         return 0.0;
     }
@@ -152,7 +152,7 @@ pub(super) fn ball_turn(p: &Player) -> f32 {
 }
 
 /// How far the body has turned away from the viewer.
-pub(super) fn body_turn(p: &Player) -> f32 {
+pub(crate) fn body_turn(p: &Player) -> f32 {
     if p.dribble_timer <= 0.0 {
         return 0.0;
     }
@@ -165,7 +165,7 @@ pub(super) fn body_turn(p: &Player) -> f32 {
 
 /// Push the ball ahead and race for it. It suits fast players, and anyone who
 /// gets there first can take the ball.
-pub(super) fn knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
+pub(crate) fn knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
     let p = &mut game.players[i];
     if p.dribble_cooldown > 0.0 || p.stamina_now < COST {
         return false;

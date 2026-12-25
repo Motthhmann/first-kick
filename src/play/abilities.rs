@@ -1,10 +1,10 @@
 //! Abilities from upgrade cards that change how a player plays. Quality 3
 //! abilities count a feat; completing it unlocks their quality 4 version.
-use super::*;
 use crate::ai::nrm;
+use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Ability {
+pub(crate) enum Ability {
     // Quality 2
     GiveAndGo,
     BankShot,
@@ -34,13 +34,13 @@ pub(super) enum Ability {
     TotalFootball,
 }
 
-pub(super) struct Evolution {
-    pub(super) into: Ability,
-    pub(super) feats: u32,
-    pub(super) task: &'static str,
+pub(crate) struct Evolution {
+    pub(crate) into: Ability,
+    pub(crate) feats: u32,
+    pub(crate) task: &'static str,
 }
 
-pub(super) fn evolution(ability: Ability) -> Option<Evolution> {
+pub(crate) fn evolution(ability: Ability) -> Option<Evolution> {
     use Ability::*;
     let (into, feats, task) = match ability {
         Knuckleball => (ChaosBall, 2, "score 2 knuckleballs"),
@@ -56,12 +56,12 @@ pub(super) fn evolution(ability: Ability) -> Option<Evolution> {
 }
 
 impl Player {
-    pub(super) fn has(&self, ability: Ability) -> bool {
+    pub(crate) fn has(&self, ability: Ability) -> bool {
         self.abilities.contains(&ability)
     }
 
     /// A finished feat whose quality 4 version has not been taken yet.
-    pub(super) fn ready_to_evolve(&self) -> Option<Ability> {
+    pub(crate) fn ready_to_evolve(&self) -> Option<Ability> {
         self.feats.iter().find_map(|(ability, count)| {
             evolution(*ability)
                 .filter(|e| *count >= e.feats && !self.has(e.into))
@@ -70,7 +70,7 @@ impl Player {
     }
 }
 
-pub(super) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
+pub(crate) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
     let p = &mut game.players[i];
     let Some(goal) = evolution(ability).filter(|e| p.has(ability) && !p.has(e.into)) else {
         return;
@@ -94,17 +94,17 @@ pub(super) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
 }
 
 /// A copy of a player left behind by Phantom. Computer defenders press it.
-pub(super) struct Decoy {
-    pub(super) player: usize,
-    pub(super) pos: Vec2,
+pub(crate) struct Decoy {
+    pub(crate) player: usize,
+    pub(crate) pos: Vec2,
     vel: Vec2,
-    pub(super) life: f32,
+    pub(crate) life: f32,
 }
 
-pub(super) const DECOY_LIFE: f32 = 0.8;
+pub(crate) const DECOY_LIFE: f32 = 0.8;
 
 /// Called when a player bursts in `direction`.
-pub(super) fn on_burst(game: &mut Game, i: usize, direction: Vec2) {
+pub(crate) fn on_burst(game: &mut Game, i: usize, direction: Vec2) {
     let p = &game.players[i];
     let (side, pos) = (p.side, p.pos);
     if p.has(Ability::Nutmeg) {
@@ -137,7 +137,7 @@ pub(super) fn on_burst(game: &mut Game, i: usize, direction: Vec2) {
 }
 
 /// Speed of match time while a Bullet Time player charges a kick.
-pub(super) fn match_speed(game: &mut Game, real_dt: f32) -> f32 {
+pub(crate) fn match_speed(game: &mut Game, real_dt: f32) -> f32 {
     let Some(c) = game.ball.carrier.filter(|_| game.aim && !game.paused) else {
         return 1.0;
     };
@@ -149,7 +149,7 @@ pub(super) fn match_speed(game: &mut Game, real_dt: f32) -> f32 {
     0.35
 }
 
-pub(super) fn update_abilities(game: &mut Game, dt: f32) {
+pub(crate) fn update_abilities(game: &mut Game, dt: f32) {
     for decoy in &mut game.decoys {
         decoy.life -= dt;
         decoy.pos = ai::clamp_pitch(decoy.pos + decoy.vel * dt, PLAYER_R);
@@ -241,7 +241,7 @@ fn carry_knock(game: &mut Game, i: usize, dt: f32) {
 }
 
 /// Snowball: each duel won adds speed until one is lost.
-pub(super) fn on_duel(game: &mut Game, winner: usize, loser: usize) {
+pub(crate) fn on_duel(game: &mut Game, winner: usize, loser: usize) {
     if game.players[winner].has(Ability::Snowball) {
         let p = &mut game.players[winner];
         p.snowball = (p.snowball + 1.0).min(8.0);

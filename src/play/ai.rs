@@ -1,6 +1,5 @@
 //! Computer players. Off the ball, attackers rate spots across the pitch and run
 //! to the best one; defenders split into one presser, one cover and markers.
-use super::*;
 use crate::abilities::update_abilities;
 use crate::dribble::{self, knock_on};
 use crate::duel::{ai_slides, resolve_slides, update_pressure};
@@ -10,6 +9,7 @@ use crate::passing::{
     through_speed, travel_time,
 };
 use crate::squad::{BACK, FORMATIONS, FRONT, LEFT, RIGHT};
+use crate::*;
 use macroquad::rand::gen_range;
 
 const CENTER_Y: f32 = H * 0.5;
@@ -18,7 +18,7 @@ const GOAL_HALF: f32 = H * 0.15;
 /// How much a team values each quality of a position. Kept per team so two
 /// versions can be compared against each other in `--diagnose` matches.
 #[derive(Clone, Copy)]
-pub(super) struct Weights {
+pub(crate) struct Weights {
     space: f32,
     lane: f32,
     danger: f32,
@@ -27,7 +27,7 @@ pub(super) struct Weights {
     travel: f32,
     box_run: f32,
     // How good a pass must look before giving up the ball.
-    pub(super) pass_threshold: f32,
+    pub(crate) pass_threshold: f32,
 }
 
 impl Default for Weights {
@@ -48,13 +48,13 @@ impl Default for Weights {
 /// How good a computer team is with and without the ball, each from 0 to 1.
 /// Difficulty is set here: every reaction time and mistake below follows from it.
 #[derive(Clone, Copy)]
-pub(super) struct Skill {
-    pub(super) attack: f32,
-    pub(super) defence: f32,
+pub(crate) struct Skill {
+    pub(crate) attack: f32,
+    pub(crate) defence: f32,
 }
 
 impl Skill {
-    pub(super) fn teammates() -> Self {
+    pub(crate) fn teammates() -> Self {
         Self {
             attack: 0.60,
             defence: 0.50,
@@ -62,7 +62,7 @@ impl Skill {
     }
 
     /// The other team in match `stage` of the run.
-    pub(super) fn opponents(stage: usize) -> Self {
+    pub(crate) fn opponents(stage: usize) -> Self {
         let level = 0.35 + 0.065 * (stage as f32 - 1.0);
         Self {
             attack: level,
@@ -91,14 +91,14 @@ impl Skill {
     }
 }
 
-pub(super) fn clamp_pitch(pos: Vec2, r: f32) -> Vec2 {
+pub(crate) fn clamp_pitch(pos: Vec2, r: f32) -> Vec2 {
     vec2(
         pos.x.clamp(32. + r, W - 32. - r),
         pos.y.clamp(34. + r, H - 34. - r),
     )
 }
 
-pub(super) fn nrm(v: Vec2) -> Vec2 {
+pub(crate) fn nrm(v: Vec2) -> Vec2 {
     if v.length_squared() > 0.001 {
         v.normalize()
     } else {
@@ -106,7 +106,7 @@ pub(super) fn nrm(v: Vec2) -> Vec2 {
     }
 }
 
-pub(super) fn player_speed(p: &Player) -> f32 {
+pub(crate) fn player_speed(p: &Player) -> f32 {
     let mut speed = 81.0 + p.stats.speed * 19.0;
     if p.keeper {
         speed = speed.max(140.0 + p.stats.agility * 8.0);
@@ -123,7 +123,7 @@ fn target_goal(side: Side) -> Vec2 {
     vec2(x, CENTER_Y)
 }
 
-pub(super) fn own_goal(side: Side) -> Vec2 {
+pub(crate) fn own_goal(side: Side) -> Vec2 {
     target_goal(side.other())
 }
 
@@ -135,12 +135,12 @@ fn open_angle(side: Side, pos: Vec2) -> f32 {
 }
 
 // 0 to 1: how dangerous it is for `side` to have the ball at `pos`.
-pub(super) fn threat(side: Side, pos: Vec2) -> f32 {
+pub(crate) fn threat(side: Side, pos: Vec2) -> f32 {
     let closeness = (1.0 - pos.distance(target_goal(side)) / 800.0).clamp(0.0, 1.0);
     closeness * (0.35 + 0.65 * (open_angle(side, pos) / 0.9).min(1.0))
 }
 
-pub(super) fn in_corner(side: Side, pos: Vec2) -> bool {
+pub(crate) fn in_corner(side: Side, pos: Vec2) -> bool {
     (target_goal(side).x - pos.x).abs() < 170.0 && (pos.y - CENTER_Y).abs() > H * 0.28
 }
 
@@ -150,7 +150,7 @@ fn is_wide_attack(side: Side, pos: Vec2) -> bool {
 
 /// A ball from a wide attacking position to a place in front of goal,
 /// whether that is ahead of the passer or waiting for a cut-back.
-pub(super) fn is_cross_option(game: &Game, from: usize, receiver: Vec2) -> bool {
+pub(crate) fn is_cross_option(game: &Game, from: usize, receiver: Vec2) -> bool {
     let side = game.players[from].side;
     is_wide_attack(side, game.players[from].pos)
         && (receiver.y - CENTER_Y).abs() < H * 0.22
@@ -178,7 +178,7 @@ fn formation_of(game: &Game, side: Side) -> usize {
 }
 
 /// Change velocity by at most `grip` per second, so nobody turns on the spot.
-pub(super) fn steer(p: &mut Player, wanted: Vec2, grip: f32, dt: f32) {
+pub(crate) fn steer(p: &mut Player, wanted: Vec2, grip: f32, dt: f32) {
     p.vel += (wanted - p.vel).clamp_length_max(grip * dt);
     if p.vel.length() > 15.0 {
         p.facing = nrm(p.vel);
@@ -186,7 +186,7 @@ pub(super) fn steer(p: &mut Player, wanted: Vec2, grip: f32, dt: f32) {
     p.pos = clamp_pitch(p.pos + p.vel * dt, PLAYER_R * 0.92);
 }
 
-pub(super) fn move_toward(p: &mut Player, target: Vec2, speed: f32, dt: f32) {
+pub(crate) fn move_toward(p: &mut Player, target: Vec2, speed: f32, dt: f32) {
     let delta = target - p.pos;
     // Slow down on arrival instead of overshooting and coming back.
     let speed = speed.min(delta.length() * 9.0);
@@ -207,7 +207,7 @@ fn lane_clearance(players: &[Player], side: Side, a: Vec2, b: Vec2) -> f32 {
         .fold(300.0_f32, f32::min)
 }
 
-pub(super) fn nearest_opponent_to(game: &Game, side: Side, point: Vec2) -> f32 {
+pub(crate) fn nearest_opponent_to(game: &Game, side: Side, point: Vec2) -> f32 {
     game.players
         .iter()
         .filter(|p| p.side != side && !p.keeper)
@@ -487,7 +487,7 @@ fn try_knock_on(game: &mut Game, i: usize, direction: Vec2) -> bool {
 }
 
 /// Play the pass the player asked for, if it is on. Returns true after a kick.
-pub(super) fn answer_call(game: &mut Game, i: usize) -> bool {
+pub(crate) fn answer_call(game: &mut Game, i: usize) -> bool {
     let Some((point, life)) = game.call.as_ref().map(|c| (c.point, c.life)) else {
         return false;
     };
@@ -574,7 +574,7 @@ fn goal_kick_run(game: &Game, i: usize) -> Vec2 {
 
 // Shoot, pass, burst away or dribble.
 // Returns where to run, or None after a kick.
-pub(super) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
+pub(crate) fn carry_ball(game: &mut Game, i: usize) -> Option<Vec2> {
     let p = &game.players[i];
     let (side, pos) = (p.side, p.pos);
     let called = game.call.is_some() && side == Side::Home;
@@ -666,7 +666,7 @@ fn chatter(game: &mut Game, i: usize, words: &[&str], per_second: f32, color: Co
     }
 }
 
-pub(super) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
+pub(crate) fn update_ai(game: &mut Game, dt: f32, controlled: Option<usize>) {
     for p in &mut game.players {
         p.decision_timer = (p.decision_timer - dt).max(0.0);
         p.dribble_timer = (p.dribble_timer - dt).max(0.0);

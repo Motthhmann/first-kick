@@ -1,5 +1,4 @@
 //! Draws a match: the pitch, the players in their kits, the HUD and the aim cues.
-use super::*;
 use crate::abilities::{DECOY_LIFE, evolution};
 use crate::ai::nrm;
 use crate::controls::{planned_kick, teammate_has_ball};
@@ -13,13 +12,14 @@ use crate::ui::{
     draw_right, draw_text, fade, round_line, round_rect, text_width,
 };
 use crate::upgrades::title_of;
+use crate::*;
 
 // Each layout is defined once and used for both drawing and clicking.
-pub(super) fn formation_button() -> Rect {
+pub(crate) fn formation_button() -> Rect {
     Rect::new(W - 376.0, 4.0, 176.0, 28.0)
 }
 
-pub(super) fn switch_button() -> Rect {
+pub(crate) fn switch_button() -> Rect {
     Rect::new(W - 192.0, 4.0, 184.0, 28.0)
 }
 
@@ -40,8 +40,8 @@ enum Layer {
 
 thread_local! {
     static KITS: [Texture2D; 2] = [
-        Texture2D::from_file_with_format(include_bytes!("../assets/kits_128.png"), None),
-        Texture2D::from_file_with_format(include_bytes!("../assets/kits_320.png"), None),
+        Texture2D::from_file_with_format(include_bytes!("../../assets/sprites/kits_128.png"), None),
+        Texture2D::from_file_with_format(include_bytes!("../../assets/sprites/kits_320.png"), None),
     ];
 }
 
@@ -141,7 +141,7 @@ fn draw_figure(p: &Player, center: Vec2, radius: f32, turn: f32, number: bool) {
 }
 
 /// The look of one of the six teams, without a shirt number.
-pub(super) fn draw_team_face(team: usize, center: Vec2, radius: f32) {
+pub(crate) fn draw_team_face(team: usize, center: Vec2, radius: f32) {
     let stats = Stats::field();
     let mut p = Player::new("", 0, Side::Away, PlayerRole::Striker, stats);
     p.kit = team + 1;
@@ -150,7 +150,7 @@ pub(super) fn draw_team_face(team: usize, center: Vec2, radius: f32) {
 }
 
 /// A still picture of a player for menus and tables.
-pub(super) fn draw_portrait(p: &Player, center: Vec2, radius: f32) {
+pub(crate) fn draw_portrait(p: &Player, center: Vec2, radius: f32) {
     draw_behind(p, center, radius);
     draw_figure(p, center, radius, 0.0, true);
     if p.kit == 0 {
@@ -160,7 +160,7 @@ pub(super) fn draw_portrait(p: &Player, center: Vec2, radius: f32) {
 }
 
 /// The left `shown` share of the pitch, drawn into `area` as a tactics board.
-pub(super) fn draw_pitch_lines(area: Rect, shown: f32) {
+pub(crate) fn draw_pitch_lines(area: Rect, shown: f32) {
     let at = |x: f32, y: f32| vec2(area.x + area.w * x / shown, area.y + area.h * y);
     let unit = area.h;
     round_rect(area, 14.0, Color::from_hex(0x1f6843));
@@ -257,7 +257,7 @@ fn home_color() -> Color {
     Color::from_rgba(75, 185, 255, 255)
 }
 
-pub(super) fn side_color(game: &Game, side: Side) -> Color {
+pub(crate) fn side_color(game: &Game, side: Side) -> Color {
     if side == Side::Home {
         home_color()
     } else {
@@ -265,7 +265,7 @@ pub(super) fn side_color(game: &Game, side: Side) -> Color {
     }
 }
 
-pub(super) fn role_color(role: PlayerRole) -> Color {
+pub(crate) fn role_color(role: PlayerRole) -> Color {
     match role {
         PlayerRole::Striker => Color::from_rgba(255, 125, 107, 255),
         PlayerRole::Playmaker => Color::from_rgba(102, 222, 224, 255),
@@ -275,7 +275,7 @@ pub(super) fn role_color(role: PlayerRole) -> Color {
     }
 }
 
-pub(super) fn upgrade_color(stat: UpgradeStat) -> Color {
+pub(crate) fn upgrade_color(stat: UpgradeStat) -> Color {
     match stat {
         UpgradeStat::Shot => Color::from_rgba(255, 135, 104, 255),
         UpgradeStat::Dribble => Color::from_rgba(250, 215, 112, 255),
@@ -529,7 +529,7 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>) 
 }
 
 /// An ability with its progress toward evolving.
-pub(super) fn ability_line(p: &Player, ability: Ability) -> String {
+pub(crate) fn ability_line(p: &Player, ability: Ability) -> String {
     let title = title_of(ability);
     match evolution(ability).filter(|e| !p.has(e.into)) {
         Some(goal) => {
@@ -541,7 +541,7 @@ pub(super) fn ability_line(p: &Player, ability: Ability) -> String {
     }
 }
 
-pub(super) fn quality_color(quality: u8) -> Color {
+pub(crate) fn quality_color(quality: u8) -> Color {
     match quality {
         1 => Color::from_rgba(188, 206, 198, 255),
         2 => Color::from_rgba(112, 190, 255, 255),
@@ -576,7 +576,7 @@ fn draw_ability_tooltip(game: &Game) {
     }
 }
 
-pub(super) fn draw_ball(pos: Vec2) {
+pub(crate) fn draw_ball(pos: Vec2) {
     let shadow = Color::from_rgba(7, 22, 18, 95);
     draw_circle(pos.x + 1., pos.y + 2., BALL_R + 1., shadow);
     let leather = Color::from_rgba(246, 248, 230, 255);
@@ -818,7 +818,7 @@ fn draw_call(game: &Game) {
     draw_label("Pass here", call.point.x, call.point.y - 28.0, 20.0, color);
 }
 
-pub(super) fn draw_effects(game: &Game) {
+pub(crate) fn draw_effects(game: &Game) {
     for particle in &game.particles {
         let alpha = (particle.life / particle.duration).clamp(0.0, 1.0);
         let mut color = particle.color;
@@ -902,7 +902,7 @@ fn draw_toast(game: &Game) {
 }
 
 /// The ten stats this kind of player uses.
-pub(super) fn stat_list(p: &Player) -> [(UpgradeStat, &'static str, f32); 10] {
+pub(crate) fn stat_list(p: &Player) -> [(UpgradeStat, &'static str, f32); 10] {
     use UpgradeStat::*;
     let mut stats = p.stats;
     let list = if p.keeper {
@@ -918,7 +918,7 @@ pub(super) fn stat_list(p: &Player) -> [(UpgradeStat, &'static str, f32); 10] {
 }
 
 /// The pitch, the players and the ball, without any interface on top.
-pub(super) fn draw_pitch_and_players(game: &Game) {
+pub(crate) fn draw_pitch_and_players(game: &Game) {
     draw_pitch(W, H);
     draw_decoys(game);
     // Whoever stands lower on the screen is in front, so hair and arms overlap well.
@@ -968,7 +968,7 @@ pub(super) fn draw_pitch_and_players(game: &Game) {
     }
 }
 
-pub(super) fn draw_game(game: &Game) {
+pub(crate) fn draw_game(game: &Game) {
     draw_pitch_and_players(game);
     if game.match_speed < 1.0 {
         draw_rectangle(0.0, 0.0, W, H, Color::from_rgba(60, 90, 170, 45));

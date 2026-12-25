@@ -1,19 +1,19 @@
 //! Upgrade cards. Quality 1 is a stat boost, 2 a trade or a small ability, 3 an
 //! ability that changes play, and 4 an evolved quality 3. Quality 5 is reserved
 //! for secret upgrades and is never offered yet.
-use super::*;
+use crate::*;
 use macroquad::rand::gen_range;
 
 #[derive(Clone, Copy)]
-pub(super) struct Upgrade {
-    pub(super) title: &'static str,
-    pub(super) detail: &'static str,
-    pub(super) drawback: &'static str,
-    pub(super) quality: u8,
+pub(crate) struct Upgrade {
+    pub(crate) title: &'static str,
+    pub(crate) detail: &'static str,
+    pub(crate) drawback: &'static str,
+    pub(crate) quality: u8,
     keeper: bool,
     /// Picks the card's colour, and which archetypes are dealt it most.
-    pub(super) stat: UpgradeStat,
-    pub(super) ability: Option<Ability>,
+    pub(crate) stat: UpgradeStat,
+    pub(crate) ability: Option<Ability>,
     apply: fn(&mut Player),
 }
 
@@ -479,19 +479,19 @@ const CARDS: &[Upgrade] = &[
 ];
 
 #[cfg(test)]
-pub(super) fn all_abilities(keeper: bool) -> Vec<Ability> {
+pub(crate) fn all_abilities(keeper: bool) -> Vec<Ability> {
     let mine = CARDS.iter().filter(|c| c.keeper == keeper);
     mine.filter_map(|c| c.ability).collect()
 }
 
-pub(super) fn title_of(ability: Ability) -> &'static str {
+pub(crate) fn title_of(ability: Ability) -> &'static str {
     CARDS
         .iter()
         .find(|c| c.ability == Some(ability))
         .map_or("", |c| c.title)
 }
 
-pub(super) fn upgrade_apply(p: &mut Player, upgrade: Upgrade) {
+pub(crate) fn upgrade_apply(p: &mut Player, upgrade: Upgrade) {
     (upgrade.apply)(p);
     p.abilities.extend(upgrade.ability);
     p.cards.push(upgrade);
@@ -507,7 +507,7 @@ fn roll_quality(win_pick: bool) -> u8 {
 }
 
 /// A card from what this archetype is good at.
-pub(super) fn is_favoured(role: PlayerRole, card: &Upgrade) -> bool {
+pub(crate) fn is_favoured(role: PlayerRole, card: &Upgrade) -> bool {
     squad::archetype(role).favours.contains(&card.stat)
 }
 
@@ -546,14 +546,14 @@ fn roll_cards(p: &Player, win_pick: bool) -> Vec<Upgrade> {
     cards
 }
 
-pub(super) fn upgrade_target(game: &mut Game, target: usize) {
+pub(crate) fn upgrade_target(game: &mut Game, target: usize) {
     game.pending_target = Some(target);
     game.cards = roll_cards(&game.players[target], game.win_pick);
     game.phase = Phase::ChooseUpgrade;
 }
 
 /// On to the next team of the run, starting from the team sheet.
-pub(super) fn next_match(game: &mut Game) {
+pub(crate) fn next_match(game: &mut Game) {
     game.stage += 1;
     game.win_pick = false;
     game.score = [0, 0];

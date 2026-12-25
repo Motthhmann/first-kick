@@ -1,15 +1,15 @@
 //! The game around the match: which screen is open, the run in progress and the
 //! options that carry over between them.
-use super::*;
 use crate::results::Go;
 use crate::settings::Settings;
 use crate::squad::Loadout;
 use crate::team_sheet::Board;
 use crate::ui::Ui;
+use crate::*;
 use macroquad::rand::gen_range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Screen {
+pub(crate) enum Screen {
     Menu,
     /// The run, from the team sheet to the summary.
     Match,
@@ -18,25 +18,25 @@ pub(super) enum Screen {
     Credits,
 }
 
-pub(super) struct App {
-    pub(super) ui: Ui,
-    pub(super) screen: Screen,
+pub(crate) struct App {
+    pub(crate) ui: Ui,
+    pub(crate) screen: Screen,
     /// Where Settings and Help lead back to.
-    pub(super) back: Screen,
-    pub(super) game: Game,
-    pub(super) loadout: Loadout,
-    pub(super) settings: Settings,
+    pub(crate) back: Screen,
+    pub(crate) game: Game,
+    pub(crate) loadout: Loadout,
+    pub(crate) settings: Settings,
     /// The computer match that plays behind the main menu.
-    pub(super) demo: Game,
+    pub(crate) demo: Game,
     /// Which part of it is in view: 0 is the left end, 1 the right.
-    pub(super) demo_view: f32,
-    pub(super) board: Board,
+    pub(crate) demo_view: f32,
+    pub(crate) board: Board,
     /// The other team's table is open at full time.
-    pub(super) theirs: bool,
-    pub(super) help_page: usize,
-    pub(super) licence: usize,
-    pub(super) scroll: f32,
-    pub(super) quit: bool,
+    pub(crate) theirs: bool,
+    pub(crate) help_page: usize,
+    pub(crate) licence: usize,
+    pub(crate) scroll: f32,
+    pub(crate) quit: bool,
 }
 
 /// Two computer teams, so the menu shows the game itself.
@@ -53,7 +53,7 @@ fn demo_match(settings: &Settings) -> Game {
 }
 
 impl App {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (settings, loadout) = settings::load();
         Self {
             ui: Ui::default(),
@@ -73,7 +73,7 @@ impl App {
         }
     }
 
-    pub(super) fn open(&mut self, screen: Screen) {
+    pub(crate) fn open(&mut self, screen: Screen) {
         if matches!(screen, Screen::Settings | Screen::Help | Screen::Credits) {
             self.back = self.screen;
         }
@@ -83,29 +83,29 @@ impl App {
     }
 
     /// The run stays as it is and can be continued.
-    pub(super) fn go_to_menu(&mut self) {
+    pub(crate) fn go_to_menu(&mut self) {
         self.game.paused = self.game.phase == Phase::Playing;
         self.open(Screen::Menu);
     }
 
-    pub(super) fn new_run(&mut self) {
+    pub(crate) fn new_run(&mut self) {
         self.game = Game::start(&self.loadout, &self.settings, teams::draw_fixtures());
         self.board = Board::default();
         self.open(Screen::Match);
     }
 
     /// The line-up changed before the first match: build the squad again.
-    pub(super) fn rebuild_squad(&mut self) {
+    pub(crate) fn rebuild_squad(&mut self) {
         let fixtures = self.game.fixtures;
         self.game = Game::start(&self.loadout, &self.settings, fixtures);
     }
 
-    pub(super) fn save(&self) {
+    pub(crate) fn save(&self) {
         settings::save(&self.settings, &self.loadout);
     }
 
     /// Options changed: use them from now on and remember them.
-    pub(super) fn apply_settings(&mut self) {
+    pub(crate) fn apply_settings(&mut self) {
         self.game.settings = self.settings;
         self.game.quick_switch_mode = if self.settings.switch_to_cursor {
             QuickSwitchMode::Cursor
@@ -115,7 +115,7 @@ impl App {
         self.save();
     }
 
-    pub(super) fn update_demo(&mut self, dt: f32) {
+    pub(crate) fn update_demo(&mut self, dt: f32) {
         let demo = &mut self.demo;
         match demo.phase {
             Phase::ChoosePlayer => {
@@ -170,7 +170,7 @@ impl App {
     }
 
     /// One frame: read the devices, move things on and draw.
-    pub(super) fn frame(&mut self) {
+    pub(crate) fn frame(&mut self) {
         let dt = get_frame_time().min(0.04) * self.settings.tempo();
         self.ui.begin();
         match self.screen {
@@ -190,7 +190,7 @@ impl App {
     }
 }
 
-pub(super) async fn play() {
+pub(crate) async fn play() {
     macroquad::rand::srand(macroquad::miniquad::date::now() as u64);
     let mut app = App::new();
     if app.settings.fullscreen {

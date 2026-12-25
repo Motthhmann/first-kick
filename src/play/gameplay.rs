@@ -1,8 +1,8 @@
-use super::*;
 use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, steer, update_ai};
 use crate::dribble;
 use crate::keeper::{arm_reach, in_own_box};
 use crate::passing::{DRAG, LANDING_SPEED, home_in, intercept};
+use crate::*;
 use macroquad::rand::gen_range;
 
 // Close the match and return the phase that comes next.
@@ -218,7 +218,7 @@ fn move_selected(game: &mut Game, selected: usize, mut movement: Vec2, mut sprin
     }
 }
 
-pub(super) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32) {
+pub(crate) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32) {
     if game.paused {
         return;
     }

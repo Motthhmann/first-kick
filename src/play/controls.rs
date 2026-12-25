@@ -1,13 +1,13 @@
-use super::*;
 use crate::ai::{clamp_pitch, nrm};
 use crate::dribble::{self, Move, knock_on};
 use crate::duel::slide_tackle;
 use crate::passing::{aerial_speed, pass_safety, pass_speed, through_speed, travel_time};
 use crate::render::{formation_button, switch_button};
 use crate::squad::FORMATIONS;
+use crate::*;
 use macroquad::rand::gen_range;
 
-pub(super) fn movement_input() -> (Vec2, bool) {
+pub(crate) fn movement_input() -> (Vec2, bool) {
     let axis = |minus, plus| is_key_down(plus) as i32 as f32 - is_key_down(minus) as i32 as f32;
     (
         vec2(axis(KeyCode::A, KeyCode::D), axis(KeyCode::W, KeyCode::S)),
@@ -49,7 +49,7 @@ fn receiver_for(game: &Game, carrier: usize, cursor: Vec2) -> Option<(usize, boo
 }
 
 /// The kick that letting go now would make. Also drives the preview.
-pub(super) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
+pub(crate) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
     let carrier = game.ball.carrier.filter(|c| *c == game.selected)?;
     let p = &game.players[carrier];
     let target = receiver_for(game, carrier, cursor);
@@ -132,7 +132,7 @@ pub(super) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
 }
 
 /// Pass to the chosen teammate, or shoot toward the cursor.
-pub(super) fn release_aim(game: &mut Game, cursor: Vec2) {
+pub(crate) fn release_aim(game: &mut Game, cursor: Vec2) {
     let (Some(kick), Some(carrier)) = (planned_kick(game, cursor), game.ball.carrier) else {
         return;
     };
@@ -182,7 +182,7 @@ fn switch_player(game: &mut Game, cursor: Vec2) {
     }
 }
 
-pub(super) fn handle_inputs(game: &mut Game, dt: f32) {
+pub(crate) fn handle_inputs(game: &mut Game, dt: f32) {
     if game.paused || game.phase != Phase::Playing {
         return;
     }
@@ -290,7 +290,7 @@ fn start_aiming(game: &mut Game, cursor: Vec2) {
 }
 
 /// A teammate has the ball, or a pass is on its way to one.
-pub(super) fn teammate_has_ball(game: &Game) -> bool {
+pub(crate) fn teammate_has_ball(game: &Game) -> bool {
     let holder = game.ball.carrier.or(game.ball.aim_target);
     holder.is_some_and(|c| c != game.selected && game.players[c].side == Side::Home)
 }

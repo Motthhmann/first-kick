@@ -1,25 +1,25 @@
 //! Goalkeepers: positioning, reactions, dives and what happens when they touch
 //! the ball. The keeper is solid, so a save is always the ball meeting the body.
-use super::*;
 use crate::ai::{answer_call, carry_ball, clamp_pitch, move_toward, nrm, own_goal, player_speed};
 use crate::passing::{intercept, plan_pass};
+use crate::*;
 use macroquad::rand::gen_range;
 
 const GOAL_HALF: f32 = H * 0.15;
 const DIVE_SECONDS: f32 = 0.34;
 
-pub(super) fn in_own_box(side: Side, pos: Vec2) -> bool {
+pub(crate) fn in_own_box(side: Side, pos: Vec2) -> bool {
     (pos.x - own_goal(side).x).abs() < (W - 64.0) * 0.14
         && (pos.y - H * 0.5).abs() < (H - 68.0) * 0.215
 }
 
 /// The keeper holding the ball in their box, waiting to restart play.
-pub(super) fn goal_kick(game: &Game) -> Option<usize> {
+pub(crate) fn goal_kick(game: &Game) -> Option<usize> {
     game.ball.carrier.filter(|c| game.players[*c].protected())
 }
 
 /// Opponents have to leave the box while the keeper has the ball.
-pub(super) fn clear_the_box(game: &mut Game, dt: f32) {
+pub(crate) fn clear_the_box(game: &mut Game, dt: f32) {
     let Some(side) = goal_kick(game).map(|k| game.players[k].side) else {
         return;
     };
@@ -31,7 +31,7 @@ pub(super) fn clear_the_box(game: &mut Game, dt: f32) {
 }
 
 /// How far the gloves reach beyond the body.
-pub(super) fn arm_reach(p: &Player) -> f32 {
+pub(crate) fn arm_reach(p: &Player) -> f32 {
     p.stats.height * 0.7 + p.stats.dive * 0.3
 }
 
@@ -43,7 +43,7 @@ fn reaction_delay(p: &Player) -> f32 {
     0.255 - p.stats.reaction * 0.015
 }
 
-pub(super) fn update_keeper(game: &mut Game, idx: usize, dt: f32) {
+pub(crate) fn update_keeper(game: &mut Game, idx: usize, dt: f32) {
     let k = &game.players[idx];
     if k.stun_timer > 0.0 {
         return;
@@ -193,7 +193,7 @@ fn carry(game: &mut Game, idx: usize, dt: f32) {
 
 /// The ball has met the keeper at `point`. Returns false when a shot slips past
 /// the fingertips.
-pub(super) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
+pub(crate) fn touch_ball(game: &mut Game, idx: usize, point: Vec2) -> bool {
     let k = &game.players[idx];
     let (side, pos) = (k.side, k.pos);
     let speed = game.ball.vel.length();

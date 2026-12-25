@@ -1,26 +1,26 @@
 //! Options, and the small file that keeps them and your line-up between sessions.
-use super::*;
 use crate::squad::Loadout;
+use crate::*;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct Settings {
-    pub(super) fullscreen: bool,
+pub(crate) struct Settings {
+    pub(crate) fullscreen: bool,
     /// Positions in the lists below.
-    pub(super) speed: usize,
-    pub(super) length: usize,
-    pub(super) goals: usize,
+    pub(crate) speed: usize,
+    pub(crate) length: usize,
+    pub(crate) goals: usize,
     /// What players shout during a match.
-    pub(super) shouts: bool,
+    pub(crate) shouts: bool,
     /// The line at the bottom that says what the mouse does.
-    pub(super) hints: bool,
-    pub(super) switch_to_cursor: bool,
+    pub(crate) hints: bool,
+    pub(crate) switch_to_cursor: bool,
 }
 
-pub(super) const SPEEDS: [(&str, f32); 3] = [("Slow", 0.54), ("Normal", 0.66), ("Fast", 0.80)];
-pub(super) const LENGTHS: [(&str, f32); 3] = [("2 min", 120.0), ("3 min", 180.0), ("5 min", 300.0)];
+pub(crate) const SPEEDS: [(&str, f32); 3] = [("Slow", 0.54), ("Normal", 0.66), ("Fast", 0.80)];
+pub(crate) const LENGTHS: [(&str, f32); 3] = [("2 min", 120.0), ("3 min", 180.0), ("5 min", 300.0)];
 /// Reaching this many goals ends a match early.
-pub(super) const GOALS: [(&str, u8); 3] = [("3 goals", 3), ("5 goals", 5), ("Clock only", u8::MAX)];
+pub(crate) const GOALS: [(&str, u8); 3] = [("3 goals", 3), ("5 goals", 5), ("Clock only", u8::MAX)];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -54,7 +54,7 @@ impl Settings {
         ]
     }
 
-    pub(super) fn tempo(&self) -> f32 {
+    pub(crate) fn tempo(&self) -> f32 {
         SPEEDS[self.speed].1
     }
 }
@@ -90,18 +90,18 @@ fn from_text(text: &str, mut loadout: Loadout) -> (Settings, Loadout) {
     (settings, loadout)
 }
 
-fn file() -> Option<PathBuf> {
+pub(crate) fn file() -> Option<PathBuf> {
     let home = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(home).join("First Kick").join("save.txt"))
 }
 
-pub(super) fn load() -> (Settings, Loadout) {
+pub(crate) fn load() -> (Settings, Loadout) {
     let text = file().and_then(|path| std::fs::read_to_string(path).ok());
     from_text(&text.unwrap_or_default(), Loadout::with_new_names())
 }
 
 /// A failed write is reported but never stops the game.
-pub(super) fn save(settings: &Settings, loadout: &Loadout) {
+pub(crate) fn save(settings: &Settings, loadout: &Loadout) {
     let Some(path) = file() else {
         return;
     };

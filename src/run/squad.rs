@@ -1,22 +1,22 @@
 //! Your five: archetypes, formations, item slots and the line-up a run starts with.
 //! A new archetype, formation or item is one more entry in the tables below.
-use super::*;
+use crate::*;
 use UpgradeStat as S;
 use macroquad::rand::gen_range;
 
 /// What kind of player someone is. It sets their starting stats and which upgrade
 /// cards they are dealt most. Where they play is decided by their place in the squad.
-pub(super) struct Archetype {
-    pub(super) role: PlayerRole,
-    pub(super) name: &'static str,
-    pub(super) detail: &'static str,
-    pub(super) favours: &'static [UpgradeStat],
+pub(crate) struct Archetype {
+    pub(crate) role: PlayerRole,
+    pub(crate) name: &'static str,
+    pub(crate) detail: &'static str,
+    pub(crate) favours: &'static [UpgradeStat],
     // Shirt numbers, for the first, second, third and fourth of them in a squad.
     numbers: [usize; 4],
-    pub(super) stats: Stats,
+    pub(crate) stats: Stats,
 }
 
-pub(super) const ARCHETYPES: [Archetype; 4] = [
+pub(crate) const ARCHETYPES: [Archetype; 4] = [
     Archetype {
         role: PlayerRole::Striker,
         name: "Striker",
@@ -98,7 +98,7 @@ const KEEPER: Archetype = Archetype {
     },
 };
 
-pub(super) fn archetype(role: PlayerRole) -> &'static Archetype {
+pub(crate) fn archetype(role: PlayerRole) -> &'static Archetype {
     ARCHETYPES
         .iter()
         .find(|a| a.role == role)
@@ -106,20 +106,20 @@ pub(super) fn archetype(role: PlayerRole) -> &'static Archetype {
 }
 
 /// Places in the squad. A player's index, modulo five, is where they play.
-pub(super) const FRONT: usize = 0;
-pub(super) const LEFT: usize = 1;
-pub(super) const RIGHT: usize = 2;
-pub(super) const BACK: usize = 3;
-pub(super) const PLACES: [&str; 5] = ["Front", "Left", "Right", "Back", "Goal"];
+pub(crate) const FRONT: usize = 0;
+pub(crate) const LEFT: usize = 1;
+pub(crate) const RIGHT: usize = 2;
+pub(crate) const BACK: usize = 3;
+pub(crate) const PLACES: [&str; 5] = ["Front", "Left", "Right", "Back", "Goal"];
 
-pub(super) struct Formation {
-    pub(super) name: &'static str,
-    pub(super) detail: &'static str,
+pub(crate) struct Formation {
+    pub(crate) name: &'static str,
+    pub(crate) detail: &'static str,
     /// Front, left, right and back, as shares of the pitch while attacking right.
-    pub(super) spots: [(f32, f32); 4],
+    pub(crate) spots: [(f32, f32); 4],
 }
 
-pub(super) const FORMATIONS: [Formation; 5] = [
+pub(crate) const FORMATIONS: [Formation; 5] = [
     Formation {
         name: "Balanced",
         detail: "One up, two wide, one back",
@@ -150,15 +150,15 @@ pub(super) const FORMATIONS: [Formation; 5] = [
 /// Something a player wears for a whole run. None exist yet: add entries to `ITEMS`
 /// and they show up in the squad screen's slots.
 #[allow(dead_code)]
-pub(super) struct Item {
-    pub(super) name: &'static str,
-    pub(super) detail: &'static str,
-    pub(super) apply: fn(&mut Player),
+pub(crate) struct Item {
+    pub(crate) name: &'static str,
+    pub(crate) detail: &'static str,
+    pub(crate) apply: fn(&mut Player),
 }
 
-pub(super) const ITEMS: &[Item] = &[];
-pub(super) const ITEM_SLOTS: usize = 2;
-pub(super) type Slots = [Option<usize>; ITEM_SLOTS];
+pub(crate) const ITEMS: &[Item] = &[];
+pub(crate) const ITEM_SLOTS: usize = 2;
+pub(crate) type Slots = [Option<usize>; ITEM_SLOTS];
 
 const NAMES: [&str; 28] = [
     "Ash", "Bea", "Cole", "Dex", "Gus", "Eli", "Fin", "Gio", "Hana", "Ike", "Jo", "Kai", "Lou",
@@ -167,18 +167,18 @@ const NAMES: [&str; 28] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct Member {
-    pub(super) name: &'static str,
-    pub(super) role: PlayerRole,
-    pub(super) items: Slots,
+pub(crate) struct Member {
+    pub(crate) name: &'static str,
+    pub(crate) role: PlayerRole,
+    pub(crate) items: Slots,
 }
 
 /// What the squad screen edits and the next run starts from.
 #[derive(Clone, PartialEq, Debug)]
-pub(super) struct Loadout {
-    pub(super) formation: usize,
+pub(crate) struct Loadout {
+    pub(crate) formation: usize,
     /// Front, left, right, back and the keeper.
-    pub(super) squad: [Member; 5],
+    pub(crate) squad: [Member; 5],
 }
 
 impl Default for Loadout {
@@ -203,7 +203,7 @@ impl Default for Loadout {
 
 impl Loadout {
     /// The usual roles with five different names.
-    pub(super) fn with_new_names() -> Self {
+    pub(crate) fn with_new_names() -> Self {
         let mut out = Self::default();
         let mut names = NAMES.to_vec();
         for member in &mut out.squad {
@@ -212,7 +212,7 @@ impl Loadout {
         out
     }
 
-    pub(super) fn players(&self) -> Vec<Player> {
+    pub(crate) fn players(&self) -> Vec<Player> {
         let members = self.squad.iter().enumerate();
         members
             .map(|(i, m)| {
@@ -228,7 +228,7 @@ impl Loadout {
     }
 
     /// One line per setting, for the save file.
-    pub(super) fn to_lines(&self) -> String {
+    pub(crate) fn to_lines(&self) -> String {
         let mut out = format!("formation={}\n", self.formation);
         for (i, m) in self.squad.iter().enumerate() {
             let items = m.items.iter().flatten().filter_map(|i| ITEMS.get(*i));
@@ -240,7 +240,7 @@ impl Loadout {
     }
 
     /// Takes over one line of the save file. Anything unknown is left alone.
-    pub(super) fn read_line(&mut self, key: &str, value: &str) {
+    pub(crate) fn read_line(&mut self, key: &str, value: &str) {
         if key == "formation" {
             self.formation = value.parse().unwrap_or(0).min(FORMATIONS.len() - 1);
         }
@@ -267,7 +267,7 @@ impl Loadout {
 }
 
 /// A new player. `earlier` counts the teammates of the same archetype before them.
-pub(super) fn recruit(name: &'static str, role: PlayerRole, earlier: usize, side: Side) -> Player {
+pub(crate) fn recruit(name: &'static str, role: PlayerRole, earlier: usize, side: Side) -> Player {
     let kind = archetype(role);
     Player::new(name, kind.numbers[earlier.min(3)], side, role, kind.stats)
 }

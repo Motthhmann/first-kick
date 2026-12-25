@@ -2,10 +2,10 @@
 //! close; a full bar loses the ball. A slide wins the ball only inside the
 //! tackle zone near the end of the bar. Charging the slide pushes the bar up first,
 //! so every duel can be read on screen.
-use super::*;
 use crate::abilities::on_duel;
 use crate::ai::nrm;
 use crate::dribble::Move;
+use crate::*;
 use macroquad::rand::gen_range;
 
 const FILL_PER_SECOND: f32 = 75.0;
@@ -14,18 +14,18 @@ const EXTRA_DEFENDER_SHARE: [f32; 4] = [1.0, 0.5, 0.25, 0.1];
 // Match time runs at 0.66 speed, so this is just under half a second for the player.
 const MISSED_SLIDE_STUN: f32 = 0.30;
 
-pub(super) fn max_pressure(p: &Player) -> f32 {
+pub(crate) fn max_pressure(p: &Player) -> f32 {
     let size = 100.0 + (p.stats.physique - 5.0) * 8.0 + p.retention * 100.0;
     size * if p.has(Ability::Bulldozer) { 0.7 } else { 1.0 }
 }
 
 /// How full the bar must be, from 0 to 1, before this player's slide wins the ball.
-pub(super) fn tackle_zone(p: &Player) -> f32 {
+pub(crate) fn tackle_zone(p: &Player) -> f32 {
     let reckless = if p.has(Ability::Reckless) { 0.10 } else { 0.0 };
     (0.72 - (p.stats.tackle - 5.0) * 0.03 + reckless).clamp(0.40, 0.90)
 }
 
-pub(super) fn press_range(p: &Player) -> f32 {
+pub(crate) fn press_range(p: &Player) -> f32 {
     95.0 + p.tackle_reach
 }
 
@@ -37,7 +37,7 @@ fn fill_rate(defender: &Player, distance: f32) -> f32 {
 }
 
 /// Opponents close enough to press the carrier, nearest first.
-pub(super) fn pressers(game: &Game, carrier: usize) -> Vec<(usize, f32)> {
+pub(crate) fn pressers(game: &Game, carrier: usize) -> Vec<(usize, f32)> {
     let victim = &game.players[carrier];
     let mut near: Vec<(usize, f32)> = game
         .players
@@ -51,7 +51,7 @@ pub(super) fn pressers(game: &Game, carrier: usize) -> Vec<(usize, f32)> {
     near
 }
 
-pub(super) fn update_pressure(game: &mut Game, dt: f32) {
+pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
     let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].protected()) else {
         game.pressure = 0.0;
         return;
@@ -105,7 +105,7 @@ fn win_ball(game: &mut Game, winner: usize, loser: usize) {
 }
 
 /// How much pressure a slide adds when it reaches the carrier.
-pub(super) fn slide_hit(p: &Player, power: f32) -> f32 {
+pub(crate) fn slide_hit(p: &Player, power: f32) -> f32 {
     (24.0 + 40.0 * power) * (1.0 + (p.stats.tackle - 5.0) * 0.05)
 }
 
@@ -121,7 +121,7 @@ fn begin_slide(game: &mut Game, i: usize, target: Vec2, power: f32) {
     game.stats.teams[game.players[i].side.idx()].slides += 1;
 }
 
-pub(super) fn slide_tackle(game: &mut Game, power: f32) {
+pub(crate) fn slide_tackle(game: &mut Game, power: f32) {
     let target = game
         .ball
         .carrier
@@ -131,7 +131,7 @@ pub(super) fn slide_tackle(game: &mut Game, power: f32) {
 }
 
 /// Computer defenders usually wait for the tackle zone, and now and then go early.
-pub(super) fn ai_slides(game: &mut Game, controlled: Option<usize>, dt: f32) {
+pub(crate) fn ai_slides(game: &mut Game, controlled: Option<usize>, dt: f32) {
     let Some(c) = game.ball.carrier.filter(|c| !game.players[*c].protected()) else {
         return;
     };
@@ -156,7 +156,7 @@ pub(super) fn ai_slides(game: &mut Game, controlled: Option<usize>, dt: f32) {
     }
 }
 
-pub(super) fn resolve_slides(game: &mut Game, dt: f32) {
+pub(crate) fn resolve_slides(game: &mut Game, dt: f32) {
     for i in 0..10 {
         game.players[i].slide_cooldown = (game.players[i].slide_cooldown - dt).max(0.0);
         if game.players[i].slide_timer <= 0.0 {

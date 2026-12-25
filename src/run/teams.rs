@@ -1,16 +1,16 @@
 //! The six teams of a run. Each has its own look, line-up, habits and abilities. How
 //! strong they are depends only on when in the run you meet them.
-use super::*;
+use crate::*;
 use Ability as A;
 use PlayerRole::{Anchor, Playmaker, Striker, Winger};
 use UpgradeStat as S;
 use macroquad::rand::gen_range;
 
-pub(super) struct Team {
-    pub(super) name: &'static str,
-    pub(super) detail: &'static str,
+pub(crate) struct Team {
+    pub(crate) name: &'static str,
+    pub(crate) detail: &'static str,
     /// What to expect, in a few words each.
-    pub(super) habits: [&'static str; 3],
+    pub(crate) habits: [&'static str; 3],
     /// Front, left, right, back and the keeper.
     names: [&'static str; 5],
     roles: [PlayerRole; 4],
@@ -24,12 +24,12 @@ pub(super) struct Team {
     // How good a pass has to look before they play it: low moves the ball quickly.
     patience: f32,
     /// Text colour that goes with the kit.
-    pub(super) color: Color,
+    pub(crate) color: Color,
     /// Sleeveless, so their arms show.
-    pub(super) bare_arms: bool,
+    pub(crate) bare_arms: bool,
 }
 
-pub(super) const TEAMS: [Team; RUN_LENGTH] = [
+pub(crate) const TEAMS: [Team; RUN_LENGTH] = [
     Team {
         name: "The Dog & Duck",
         detail: "Pub side. Warmed up with a pint.",
@@ -193,7 +193,7 @@ pub(super) const TEAMS: [Team; RUN_LENGTH] = [
 ];
 
 /// The pub first, the champions last, and the other four in any order.
-pub(super) fn draw_fixtures() -> [usize; RUN_LENGTH] {
+pub(crate) fn draw_fixtures() -> [usize; RUN_LENGTH] {
     let mut order = std::array::from_fn(|i| i);
     for i in 1..RUN_LENGTH - 1 {
         order.swap(i, gen_range(i, RUN_LENGTH - 1));
@@ -229,7 +229,7 @@ fn used_stats(keeper: bool) -> &'static [UpgradeStat] {
 }
 
 /// Puts the team for the current match on the pitch as the away side.
-pub(super) fn line_up(game: &mut Game) {
+pub(crate) fn line_up(game: &mut Game) {
     let team = &TEAMS[game.fixtures[game.stage - 1]];
     game.players.truncate(5);
     for (place, name) in team.names.iter().enumerate() {

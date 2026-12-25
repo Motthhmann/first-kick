@@ -1,24 +1,15 @@
-mod abilities;
-mod ai;
-mod app;
-mod controls;
-mod diagnostics;
-mod dribble;
-mod duel;
-mod gameplay;
-mod keeper;
-mod menu;
-mod passing;
-mod record;
-mod render;
-mod results;
-mod settings;
-mod squad;
-mod team_sheet;
-mod teams;
-mod ui;
-mod upgrades;
+// A released build opens no console window behind the game.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod play;
+mod run;
+mod screens;
 mod version;
+
+use play::{
+    abilities, ai, controls, diagnostics, dribble, duel, gameplay, keeper, passing, render,
+};
+use run::{record, settings, squad, teams, upgrades};
+use screens::{app, menu, results, team_sheet, ui};
 
 use abilities::Ability;
 use macroquad::prelude::*;
@@ -46,7 +37,7 @@ fn cursor_on_pitch() -> Vec2 {
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: format!("First Kick  |  {}", version::GAME_VERSION),
+        window_title: format!("First Kick {}", version::GAME_VERSION),
         window_width: W as i32,
         window_height: H as i32,
         window_resizable: true,

@@ -1,5 +1,4 @@
 //! The main menu, settings, help, credits and the pause menu.
-use super::*;
 use crate::app::{App, Screen};
 use crate::record::rating_of;
 use crate::render::{draw_pitch_and_players, draw_portrait, quality_color, role_color};
@@ -8,10 +7,11 @@ use crate::settings::{GOALS, LENGTHS, SPEEDS, Settings};
 use crate::squad::{ARCHETYPES, archetype};
 use crate::ui::draw_text;
 use crate::ui::*;
+use crate::*;
 
 const SIDE: f32 = 432.0;
 
-pub(super) fn main_menu(app: &mut App) {
+pub(crate) fn main_menu(app: &mut App) {
     // The match behind the menu, moved over so its middle clears the panel.
     let (scale, _) = fit_pitch(screen_width(), screen_height());
     let zoom = vec2(2.0 * scale / screen_width(), 2.0 * scale / screen_height());
@@ -60,7 +60,7 @@ pub(super) fn main_menu(app: &mut App) {
         }
     }
     let quit = entry(ui, "Quit");
-    let version = version::GAME_VERSION.trim_start_matches("five_a_side_roguelite_");
+    let version = version::GAME_VERSION;
     draw_text(&format!("Version {version}"), 48.0, H - 40.0, SMALL, MUTED);
 
     let demo = &app.demo;
@@ -89,7 +89,7 @@ pub(super) fn main_menu(app: &mut App) {
 }
 
 /// Over the match: carry on, look something up, or leave.
-pub(super) fn pause(app: &mut App) {
+pub(crate) fn pause(app: &mut App) {
     cover(fade(BASE, 0.90));
     let App { ui, game, .. } = app;
     draw_text("Paused", 48.0, 120.0, 56.0, TEXT);
@@ -158,7 +158,7 @@ fn names<const N: usize, T>(list: &[(&'static str, T); N]) -> [&'static str; N] 
     std::array::from_fn(|i| list[i].0)
 }
 
-pub(super) fn settings_screen(app: &mut App) {
+pub(crate) fn settings_screen(app: &mut App) {
     let leave = frame(&mut app.ui, "Settings");
     let before = app.settings;
     let ui = &mut app.ui;
@@ -245,7 +245,7 @@ pub(super) fn settings_screen(app: &mut App) {
     }
 }
 
-pub(super) fn help(app: &mut App) {
+pub(crate) fn help(app: &mut App) {
     let leave = frame(&mut app.ui, "Help");
     let pages = ["Controls", "Playing", "Players and cards"];
     let tabs = Rect::new(W - 48.0 - 540.0, 52.0, 540.0, 44.0);
@@ -457,11 +457,12 @@ fn players_page() {
     }
 }
 
-pub(super) fn credits(app: &mut App) {
+pub(crate) fn credits(app: &mut App) {
     let leave = frame(&mut app.ui, "Credits");
     let mut y = 148.0;
     for (what, who) in [
         ("Game", "First Kick, a five-a-side roguelite"),
+        ("Made by", "motthhmann on GitHub"),
         ("Engine", "Macroquad, by not-fl3 and contributors"),
         ("Typeface", "Barlow, by Jeremy Tribby"),
         ("Team looks", "Modelled in Sculta"),
@@ -470,8 +471,11 @@ pub(super) fn credits(app: &mut App) {
         y = paragraph(who, 48.0, y + 26.0, 380.0, 21.0, TEXT) + 22.0;
     }
     let texts = [
-        ("Typeface", include_str!("../assets/OFL.txt")),
-        ("Libraries", include_str!("../assets/LIBRARIES.txt")),
+        ("Typeface", include_str!("../../assets/licences/OFL.txt")),
+        (
+            "Libraries",
+            include_str!("../../assets/licences/LIBRARIES.txt"),
+        ),
     ];
     draw_text("Licences", 480.0, 84.0, LARGE, TEXT);
     let tabs = Rect::new(W - 48.0 - 280.0, 52.0, 280.0, 44.0);

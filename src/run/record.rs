@@ -1,40 +1,40 @@
 //! What each player did: counted during a match, added up over a run, and turned
 //! into a match rating out of 10.
-use super::*;
+use crate::*;
 
 #[derive(Clone, Copy, Default, Debug)]
-pub(super) struct Record {
-    pub(super) matches: u32,
-    pub(super) goals: u32,
-    pub(super) own_goals: u32,
-    pub(super) assists: u32,
-    pub(super) shots: u32,
-    pub(super) on_target: u32,
-    pub(super) passes: u32,
-    pub(super) passes_done: u32,
+pub(crate) struct Record {
+    pub(crate) matches: u32,
+    pub(crate) goals: u32,
+    pub(crate) own_goals: u32,
+    pub(crate) assists: u32,
+    pub(crate) shots: u32,
+    pub(crate) on_target: u32,
+    pub(crate) passes: u32,
+    pub(crate) passes_done: u32,
     /// Passes through the air.
-    pub(super) high: u32,
-    pub(super) high_done: u32,
-    pub(super) crosses_done: u32,
+    pub(crate) high: u32,
+    pub(crate) high_done: u32,
+    pub(crate) crosses_done: u32,
     /// Passes that a teammate took a shot from.
-    pub(super) key_passes: u32,
+    pub(crate) key_passes: u32,
     /// Balls won off an opponent, by a slide or by pressure.
-    pub(super) tackles: u32,
-    pub(super) interceptions: u32,
+    pub(crate) tackles: u32,
+    pub(crate) interceptions: u32,
     /// Defenders beaten with a skill move.
-    pub(super) dribbles: u32,
-    pub(super) lost: u32,
-    pub(super) saves: u32,
-    pub(super) held: u32,
-    pub(super) conceded: u32,
-    pub(super) wins: u32,
+    pub(crate) dribbles: u32,
+    pub(crate) lost: u32,
+    pub(crate) saves: u32,
+    pub(crate) held: u32,
+    pub(crate) conceded: u32,
+    pub(crate) wins: u32,
     // Sum of match ratings, so the average can be worked out.
     ratings: f32,
 }
 
 impl Record {
     /// Adds a finished match to a run.
-    pub(super) fn add(&mut self, m: &Record, rating: f32) {
+    pub(crate) fn add(&mut self, m: &Record, rating: f32) {
         self.matches += 1;
         self.ratings += rating;
         for (total, value) in [
@@ -63,13 +63,13 @@ impl Record {
     }
 
     /// The average rating over a run.
-    pub(super) fn average(&self) -> f32 {
+    pub(crate) fn average(&self) -> f32 {
         self.ratings / self.matches.max(1) as f32
     }
 
     /// Out of 10, starting from a plain 6 as football ratings do. `result` is 1 for
     /// a win, -1 for a defeat and 0 while the match is still going.
-    pub(super) fn rating(&self, keeper: bool, result: f32) -> f32 {
+    pub(crate) fn rating(&self, keeper: bool, result: f32) -> f32 {
         let n = |count: u32| count as f32;
         let missed = n(self.shots.saturating_sub(self.on_target));
         // Accuracy counts for more the more passes there were.
@@ -97,7 +97,7 @@ impl Record {
 }
 
 /// How the match ended for this side: 1 won, -1 lost, 0 not over yet.
-pub(super) fn result_for(game: &Game, side: Side) -> f32 {
+pub(crate) fn result_for(game: &Game, side: Side) -> f32 {
     match game.winner {
         Some(winner) if winner == side => 1.0,
         Some(_) => -1.0,
@@ -105,20 +105,20 @@ pub(super) fn result_for(game: &Game, side: Side) -> f32 {
     }
 }
 
-pub(super) fn rating_of(game: &Game, i: usize) -> f32 {
+pub(crate) fn rating_of(game: &Game, i: usize) -> f32 {
     let p = &game.players[i];
     p.record.rating(p.keeper, result_for(game, p.side))
 }
 
 /// Whoever had the best match, on either side.
-pub(super) fn best_player(game: &Game) -> usize {
+pub(crate) fn best_player(game: &Game) -> usize {
     (0..game.players.len())
         .max_by(|a, b| rating_of(game, *a).total_cmp(&rating_of(game, *b)))
         .unwrap_or(0)
 }
 
 /// Adds the finished match to every home player's run.
-pub(super) fn close_match(game: &mut Game) {
+pub(crate) fn close_match(game: &mut Game) {
     let won = (game.winner == Some(Side::Home)) as u32;
     for i in 0..5 {
         let rating = rating_of(game, i);

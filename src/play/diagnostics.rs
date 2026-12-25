@@ -1,47 +1,47 @@
 //! Match statistics: collected in every match, shown with F3, saved to a CSV
 //! file, and gathered without a window by `--diagnose N`.
-use super::*;
+use crate::*;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
 // One file per version, because new versions can add columns.
-pub(super) const CSV_FILE: &str = concat!("diagnostics-", env!("CARGO_PKG_VERSION"), ".csv");
+pub(crate) const CSV_FILE: &str = concat!("diagnostics-", env!("CARGO_PKG_VERSION"), ".csv");
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct TeamStats {
-    pub(super) goals: u32,
-    pub(super) central_goals: u32,
-    pub(super) shots: u32,
-    pub(super) central_shots: u32,
-    pub(super) passes: u32,
-    pub(super) passes_done: u32,
-    pub(super) crosses: u32,
-    pub(super) crosses_done: u32,
-    pub(super) throughs: u32,
-    pub(super) throughs_done: u32,
-    pub(super) intercepted: u32,
-    pub(super) curled: u32,
-    pub(super) on_target: u32,
-    pub(super) saves: u32,
-    pub(super) held: u32,
-    pub(super) knock_ons: u32,
-    pub(super) turnovers: u32,
-    pub(super) slides: u32,
-    pub(super) slides_won: u32,
-    pub(super) pressure_wins: u32,
-    pub(super) possession: f32,
-    pub(super) corner_time: f32,
-    pub(super) longest_hold: f32,
+pub(crate) struct TeamStats {
+    pub(crate) goals: u32,
+    pub(crate) central_goals: u32,
+    pub(crate) shots: u32,
+    pub(crate) central_shots: u32,
+    pub(crate) passes: u32,
+    pub(crate) passes_done: u32,
+    pub(crate) crosses: u32,
+    pub(crate) crosses_done: u32,
+    pub(crate) throughs: u32,
+    pub(crate) throughs_done: u32,
+    pub(crate) intercepted: u32,
+    pub(crate) curled: u32,
+    pub(crate) on_target: u32,
+    pub(crate) saves: u32,
+    pub(crate) held: u32,
+    pub(crate) knock_ons: u32,
+    pub(crate) turnovers: u32,
+    pub(crate) slides: u32,
+    pub(crate) slides_won: u32,
+    pub(crate) pressure_wins: u32,
+    pub(crate) possession: f32,
+    pub(crate) corner_time: f32,
+    pub(crate) longest_hold: f32,
     // Sum over time of the average distance to the nearest teammate.
     spacing_time: f32,
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct MatchStats {
-    pub(super) teams: [TeamStats; 2],
-    pub(super) seconds: f32,
+pub(crate) struct MatchStats {
+    pub(crate) teams: [TeamStats; 2],
+    pub(crate) seconds: f32,
     // Time with five or more of the eight outfield players close to the ball.
-    pub(super) crowded: f32,
+    pub(crate) crowded: f32,
 }
 
 // Every number in the report and the CSV comes from this one list.
@@ -77,11 +77,11 @@ const METRICS: [Metric; 25] = [
 ];
 
 /// Central means in line with the penalty box, not out toward the touchline.
-pub(super) fn is_central(pos: Vec2) -> bool {
+pub(crate) fn is_central(pos: Vec2) -> bool {
     (pos.y - H * 0.5).abs() < (H - 68.0) * 0.215
 }
 
-pub(super) fn sample(game: &mut Game, dt: f32) {
+pub(crate) fn sample(game: &mut Game, dt: f32) {
     let near_ball = game
         .players
         .iter()
@@ -119,7 +119,7 @@ pub(super) fn sample(game: &mut Game, dt: f32) {
 }
 
 /// Averages per match, as an aligned table.
-pub(super) fn report(matches: &[MatchStats]) -> String {
+pub(crate) fn report(matches: &[MatchStats]) -> String {
     let count = matches.len().max(1) as f32;
     let average =
         |value: &dyn Fn(&MatchStats) -> f32| matches.iter().map(value).sum::<f32>() / count;
@@ -166,12 +166,17 @@ fn csv_row(source: &str, m: &MatchStats) -> String {
 }
 
 /// Adds one line per match. A failed write is reported but never stops the game.
-pub(super) fn save(source: &str, matches: &[MatchStats]) {
+pub(crate) fn save(source: &str, matches: &[MatchStats]) {
+    // Matches you play are logged beside the save file, not beside the game.
+    let path = match crate::settings::file() {
+        Some(save) if source == "played" => save.with_file_name(CSV_FILE),
+        _ => CSV_FILE.into(),
+    };
     let write = || -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(CSV_FILE)?;
+            .open(&path)?;
         if file.metadata()?.len() == 0 {
             writeln!(file, "{}", csv_header())?;
         }
@@ -187,7 +192,7 @@ pub(super) fn save(source: &str, matches: &[MatchStats]) {
 
 /// Plays one computer-against-computer match with no upgrades and no window. The six
 /// teams take turns, all at their first-match strength.
-pub(super) fn play_match(seed: u64) -> MatchStats {
+pub(crate) fn play_match(seed: u64) -> MatchStats {
     macroquad::rand::srand(seed);
     let mut game = Game::new();
     game.fixtures[0] = seed as usize % RUN_LENGTH;
@@ -214,7 +219,7 @@ fn finish_match(mut game: Game, seed: u64) -> Game {
     game
 }
 
-pub(super) fn run(count: u64) {
+pub(crate) fn run(count: u64) {
     let matches: Vec<MatchStats> = (1..=count).map(play_match).collect();
     println!("{count} computer matches\n{}", report(&matches));
     save("auto", &matches);

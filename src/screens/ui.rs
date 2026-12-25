@@ -1,30 +1,30 @@
 //! Colours, text and widgets shared by every screen. Widgets draw themselves and
 //! report clicks in one call, so each layout is written down once.
-use super::*;
+use crate::*;
 
 // One neutral ramp, three text colours and one accent: the yellow of a training bib,
 // which is also the ring round the player you control.
-pub(super) const BASE: Color = Color::from_hex(0x101413);
-pub(super) const PANEL: Color = Color::from_hex(0x181d1b);
-pub(super) const RAISED: Color = Color::from_hex(0x242b28);
-pub(super) const HOVER: Color = Color::from_hex(0x303935);
-pub(super) const TEXT: Color = Color::from_hex(0xeef1ea);
-pub(super) const SOFT: Color = Color::from_hex(0xb4bdb6);
-pub(super) const MUTED: Color = Color::from_hex(0x89938c);
-pub(super) const ACCENT: Color = Color::from_hex(0xf3d95a);
-pub(super) const INK: Color = Color::from_hex(0x171a10);
-pub(super) const GOOD: Color = Color::from_hex(0x5cc98f);
-pub(super) const BAD: Color = Color::from_hex(0xef7468);
+pub(crate) const BASE: Color = Color::from_hex(0x101413);
+pub(crate) const PANEL: Color = Color::from_hex(0x181d1b);
+pub(crate) const RAISED: Color = Color::from_hex(0x242b28);
+pub(crate) const HOVER: Color = Color::from_hex(0x303935);
+pub(crate) const TEXT: Color = Color::from_hex(0xeef1ea);
+pub(crate) const SOFT: Color = Color::from_hex(0xb4bdb6);
+pub(crate) const MUTED: Color = Color::from_hex(0x89938c);
+pub(crate) const ACCENT: Color = Color::from_hex(0xf3d95a);
+pub(crate) const INK: Color = Color::from_hex(0x171a10);
+pub(crate) const GOOD: Color = Color::from_hex(0x5cc98f);
+pub(crate) const BAD: Color = Color::from_hex(0xef7468);
 
-pub(super) const LINE: Color = Color::new(0.93, 0.95, 0.92, 0.10);
+pub(crate) const LINE: Color = Color::new(0.93, 0.95, 0.92, 0.10);
 
 /// Text sizes. Nothing on screen is smaller than `SMALL`.
-pub(super) const SMALL: f32 = 17.0;
-pub(super) const BODY: f32 = 20.0;
-pub(super) const LARGE: f32 = 26.0;
-pub(super) const TITLE: f32 = 40.0;
+pub(crate) const SMALL: f32 = 17.0;
+pub(crate) const BODY: f32 = 20.0;
+pub(crate) const LARGE: f32 = 26.0;
+pub(crate) const TITLE: f32 = 40.0;
 
-pub(super) fn fade(color: Color, alpha: f32) -> Color {
+pub(crate) fn fade(color: Color, alpha: f32) -> Color {
     Color {
         a: color.a * alpha,
         ..color
@@ -33,7 +33,7 @@ pub(super) fn fade(color: Color, alpha: f32) -> Color {
 
 thread_local! {
     static FONT: Font =
-        load_ttf_font_from_bytes(include_bytes!("../assets/Barlow-SemiBold.ttf")).unwrap();
+        load_ttf_font_from_bytes(include_bytes!("../../assets/fonts/Barlow-SemiBold.ttf")).unwrap();
 }
 
 // Glyph height in window pixels for a size on the pitch, so text stays sharp when
@@ -43,12 +43,12 @@ fn glyph_pixels(size: f32) -> f32 {
     (size * zoom).round().max(1.0)
 }
 
-pub(super) fn text_width(text: &str, size: f32) -> f32 {
+pub(crate) fn text_width(text: &str, size: f32) -> f32 {
     let pixels = glyph_pixels(size);
     FONT.with(|font| measure_text(text, Some(font), pixels as u16, size / pixels).width)
 }
 
-pub(super) fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+pub(crate) fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
     let pixels = glyph_pixels(size);
     FONT.with(|font| {
         draw_text_ex(
@@ -66,16 +66,16 @@ pub(super) fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
     });
 }
 
-pub(super) fn draw_centered(text: &str, x: f32, y: f32, size: f32, color: Color) {
+pub(crate) fn draw_centered(text: &str, x: f32, y: f32, size: f32, color: Color) {
     draw_text(text, x - text_width(text, size) * 0.5, y, size, color);
 }
 
-pub(super) fn draw_right(text: &str, right: f32, y: f32, size: f32, color: Color) {
+pub(crate) fn draw_right(text: &str, right: f32, y: f32, size: f32, color: Color) {
     draw_text(text, right - text_width(text, size), y, size, color);
 }
 
 // A label on a dark plate, readable on top of anything.
-pub(super) fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
+pub(crate) fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
     let width = text_width(text, size) + 20.0;
     let x = x.clamp(width * 0.5 + 4.0, W - width * 0.5 - 4.0);
     let plate = Rect::new(x - width * 0.5, y - size, width, size * 1.4);
@@ -83,7 +83,7 @@ pub(super) fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
     draw_centered(text, x, y, size, color);
 }
 
-pub(super) fn wrapped(text: &str, width: f32, size: f32) -> Vec<String> {
+pub(crate) fn wrapped(text: &str, width: f32, size: f32) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
@@ -105,7 +105,7 @@ pub(super) fn wrapped(text: &str, width: f32, size: f32) -> Vec<String> {
 }
 
 /// Draws wrapped text from the first baseline `y` and returns the next free one.
-pub(super) fn paragraph(text: &str, x: f32, y: f32, width: f32, size: f32, color: Color) -> f32 {
+pub(crate) fn paragraph(text: &str, x: f32, y: f32, width: f32, size: f32, color: Color) -> f32 {
     let mut y = y;
     for line in wrapped(text, width, size) {
         draw_text(&line, x, y, size, color);
@@ -139,7 +139,7 @@ fn vertex(p: Vec2, color: Color) -> Vertex {
     Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, color)
 }
 
-pub(super) fn round_rect(r: Rect, radius: f32, color: Color) {
+pub(crate) fn round_rect(r: Rect, radius: f32, color: Color) {
     let points = outline(r, radius);
     let count = points.len() as u16;
     draw_mesh(&Mesh {
@@ -149,7 +149,7 @@ pub(super) fn round_rect(r: Rect, radius: f32, color: Color) {
     });
 }
 
-pub(super) fn round_line(r: Rect, radius: f32, width: f32, color: Color) {
+pub(crate) fn round_line(r: Rect, radius: f32, width: f32, color: Color) {
     let inner = Rect::new(
         r.x + width,
         r.y + width,
@@ -173,22 +173,22 @@ pub(super) fn round_line(r: Rect, radius: f32, width: f32, color: Color) {
     });
 }
 
-pub(super) fn panel(r: Rect) {
+pub(crate) fn panel(r: Rect) {
     round_rect(r, 14.0, PANEL);
     round_line(r, 14.0, 1.0, LINE);
 }
 
 /// Fills the whole window, including the bars beside the pitch.
-pub(super) fn cover(color: Color) {
+pub(crate) fn cover(color: Color) {
     draw_rectangle(-W * 4.0, -H * 4.0, W * 9.0, H * 9.0, color);
 }
 
-pub(super) fn rule(x: f32, y: f32, width: f32) {
+pub(crate) fn rule(x: f32, y: f32, width: f32) {
     draw_rectangle(x, y, width, 1.0, LINE);
 }
 
 /// A key as it looks on a keyboard. Returns its width.
-pub(super) fn keycap(text: &str, x: f32, y: f32) -> f32 {
+pub(crate) fn keycap(text: &str, x: f32, y: f32) -> f32 {
     let width = (text_width(text, SMALL) + 16.0).max(28.0);
     let cap = Rect::new(x, y, width, 28.0);
     round_rect(Rect::new(x, y + 2.0, width, 28.0), 6.0, BASE);
@@ -199,7 +199,7 @@ pub(super) fn keycap(text: &str, x: f32, y: f32) -> f32 {
 }
 
 /// A thin bar for a value from 0 to 1.
-pub(super) fn meter(x: f32, y: f32, width: f32, value: f32, color: Color) {
+pub(crate) fn meter(x: f32, y: f32, width: f32, value: f32, color: Color) {
     round_rect(Rect::new(x, y, width, 6.0), 3.0, RAISED);
     let filled = width * value.clamp(0.0, 1.0);
     if filled > 1.0 {
@@ -208,7 +208,7 @@ pub(super) fn meter(x: f32, y: f32, width: f32, value: f32, color: Color) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Look {
+pub(crate) enum Look {
     /// The one action a screen is for.
     Primary,
     Plain,
@@ -218,25 +218,25 @@ pub(super) enum Look {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Hit {
-    pub(super) hover: bool,
-    pub(super) focus: bool,
-    pub(super) clicked: bool,
+pub(crate) struct Hit {
+    pub(crate) hover: bool,
+    pub(crate) focus: bool,
+    pub(crate) clicked: bool,
 }
 
 /// Mouse and keyboard state for one frame of menus. Arrow keys and Tab walk through
 /// the widgets in the order they are drawn, and Enter presses the focused one.
 #[derive(Default)]
-pub(super) struct Ui {
-    pub(super) mouse: Vec2,
-    pub(super) wheel: f32,
-    pub(super) pressed: bool,
-    pub(super) down: bool,
-    pub(super) released: bool,
-    pub(super) enter: bool,
-    pub(super) step: i32,
+pub(crate) struct Ui {
+    pub(crate) mouse: Vec2,
+    pub(crate) wheel: f32,
+    pub(crate) pressed: bool,
+    pub(crate) down: bool,
+    pub(crate) released: bool,
+    pub(crate) enter: bool,
+    pub(crate) step: i32,
     /// Seconds since this screen opened.
-    pub(super) age: f32,
+    pub(crate) age: f32,
     focus: Option<usize>,
     count: usize,
     last_mouse: Vec2,
@@ -244,7 +244,7 @@ pub(super) struct Ui {
 
 impl Ui {
     /// Reads the devices. Call once per frame, before any widget.
-    pub(super) fn read_input(&mut self) {
+    pub(crate) fn read_input(&mut self) {
         self.mouse = cursor_on_pitch();
         self.wheel = mouse_wheel().1.signum() * (mouse_wheel().1 != 0.0) as i32 as f32;
         self.pressed = is_mouse_button_pressed(MouseButton::Left);
@@ -260,7 +260,7 @@ impl Ui {
     }
 
     /// Moves the keyboard focus over the widgets counted in the last frame.
-    pub(super) fn begin(&mut self) {
+    pub(crate) fn begin(&mut self) {
         let count = std::mem::take(&mut self.count);
         if self.mouse.distance(self.last_mouse) > 2.0 || self.pressed {
             self.focus = None;
@@ -277,7 +277,7 @@ impl Ui {
     }
 
     /// Call when another screen opens.
-    pub(super) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.age = 0.0;
         self.focus = None;
         self.count = 0;
@@ -286,7 +286,7 @@ impl Ui {
     }
 
     /// Any area that can be pressed.
-    pub(super) fn hit(&mut self, area: Rect) -> Hit {
+    pub(crate) fn hit(&mut self, area: Rect) -> Hit {
         let focus = self.focus == Some(self.count);
         self.count += 1;
         let hover = area.contains(self.mouse);
@@ -297,7 +297,7 @@ impl Ui {
         }
     }
 
-    pub(super) fn button(&mut self, area: Rect, label: &str, look: Look) -> bool {
+    pub(crate) fn button(&mut self, area: Rect, label: &str, look: Look) -> bool {
         if look == Look::Disabled {
             round_rect(area, 9.0, fade(RAISED, 0.5));
             draw_centered(
@@ -333,7 +333,7 @@ impl Ui {
     }
 
     /// A row of options with one in use. Returns the one that was pressed.
-    pub(super) fn choice(&mut self, area: Rect, options: &[&str], current: usize) -> Option<usize> {
+    pub(crate) fn choice(&mut self, area: Rect, options: &[&str], current: usize) -> Option<usize> {
         round_rect(area, 10.0, RAISED);
         let width = (area.w - 8.0) / options.len() as f32;
         let mut picked = None;
@@ -362,7 +362,7 @@ impl Ui {
     }
 
     /// A list entry on the menus. The match ball sits next to whichever one is on.
-    pub(super) fn entry(&mut self, area: Rect, label: &str) -> bool {
+    pub(crate) fn entry(&mut self, area: Rect, label: &str) -> bool {
         let hit = self.hit(area);
         let on = hit.hover || hit.focus;
         if on {
@@ -382,7 +382,7 @@ impl Ui {
     }
 
     /// A short fade when a screen opens. Call after everything else is drawn.
-    pub(super) fn fade_in(&self) {
+    pub(crate) fn fade_in(&self) {
         let left = (1.0 - self.age / 0.22).clamp(0.0, 1.0);
         if left > 0.0 {
             cover(fade(BASE, left * left * left));
@@ -390,7 +390,7 @@ impl Ui {
     }
 }
 
-pub(super) fn focus_ring(area: Rect, radius: f32, hit: Hit) {
+pub(crate) fn focus_ring(area: Rect, radius: f32, hit: Hit) {
     if hit.focus {
         let ring = Rect::new(area.x - 4.0, area.y - 4.0, area.w + 8.0, area.h + 8.0);
         round_line(ring, radius + 4.0, 2.0, ACCENT);

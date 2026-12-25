@@ -29,6 +29,6 @@ for s in 320 128; do
       in+=(-i "$f")
     done
   done
-  ffmpeg -v error -y "${in[@]}" -filter_complex "[0][1][2][3][4][5][6]hstack=7[a];[7][8][9][10][11][12][13]hstack=7[b];[14][15][16][17][18][19][20]hstack=7[c];[a][b][c]vstack=3,format=rgba" -compression_level 9 "../kits_$s.png"
+  ffmpeg -v error -y "${in[@]}" -filter_complex "[0][1][2][3][4][5][6]hstack=7[a];[7][8][9][10][11][12][13]hstack=7[b];[14][15][16][17][18][19][20]hstack=7[c];[a][b][c]vstack=3,format=rgba" -compression_level 9 "../sprites/kits_$s.png"
 done
-ls -la ../kits_*.png
+ls -la ../sprites/kits_*.png

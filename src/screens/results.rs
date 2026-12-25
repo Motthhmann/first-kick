@@ -1,6 +1,5 @@
 //! Everything shown when play stops: a goal, the upgrade picks, the result of a match
 //! and the summary of a run.
-use super::*;
 use crate::abilities::evolution;
 use crate::record::{Record, best_player, rating_of};
 use crate::render::{
@@ -11,16 +10,17 @@ use crate::squad::archetype;
 use crate::ui::draw_text;
 use crate::ui::*;
 use crate::upgrades::{is_favoured, next_match, title_of, upgrade_apply, upgrade_target};
+use crate::*;
 
 /// Where a button on these screens leads, beyond the match itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Go {
+pub(crate) enum Go {
     Stay,
     Menu,
     NewRun,
 }
 
-pub(super) fn show(ui: &mut Ui, game: &mut Game, theirs: &mut bool) -> Go {
+pub(crate) fn show(ui: &mut Ui, game: &mut Game, theirs: &mut bool) -> Go {
     match game.phase {
         Phase::GoalCelebration => goal(game),
         Phase::ChoosePlayer => player_pick(ui, game),
@@ -84,7 +84,7 @@ fn card(ui: &mut Ui, area: Rect) -> bool {
 }
 
 /// A player's stats in one or two columns, with the archetype's own stats brighter.
-pub(super) fn draw_stat_list(p: &Player, x: f32, y: f32, width: f32, row: f32) {
+pub(crate) fn draw_stat_list(p: &Player, x: f32, y: f32, width: f32, row: f32) {
     for (n, (stat, name, value)) in stat_list(p).into_iter().enumerate() {
         let y = y + n as f32 * row;
         let own = archetype(p.role).favours.contains(&stat);
@@ -220,7 +220,7 @@ fn upgrade_pick(ui: &mut Ui, game: &mut Game) {
 
 // ---- Tables of what players did
 
-pub(super) struct Column {
+pub(crate) struct Column {
     title: &'static str,
     width: f32,
     value: fn(&Record) -> String,
@@ -270,7 +270,7 @@ const SAVES: Column = Column {
     value: |r| r.saves.to_string(),
 };
 
-pub(super) const ALL_COLUMNS: &[Column] = &[
+pub(crate) const ALL_COLUMNS: &[Column] = &[
     GOALS,
     ASSISTS,
     SHOTS,
@@ -295,7 +295,7 @@ pub(super) const ALL_COLUMNS: &[Column] = &[
     SAVES,
 ];
 
-pub(super) const MAIN_COLUMNS: &[Column] = &[GOALS, ASSISTS, SHOTS, PASSES, HIGH, TACKLES, SAVES];
+pub(crate) const MAIN_COLUMNS: &[Column] = &[GOALS, ASSISTS, SHOTS, PASSES, HIGH, TACKLES, SAVES];
 
 fn rating_color(rating: f32) -> Color {
     match rating {
@@ -338,14 +338,14 @@ fn upgrade_names(p: &Player) -> String {
     names.into_iter().map(text).collect::<Vec<_>>().join(", ")
 }
 
-pub(super) struct Row<'a> {
-    pub(super) player: &'a Player,
-    pub(super) record: &'a Record,
-    pub(super) rating: f32,
+pub(crate) struct Row<'a> {
+    pub(crate) player: &'a Player,
+    pub(crate) record: &'a Record,
+    pub(crate) rating: f32,
 }
 
 /// One row per player, with their upgrades underneath. Rows are 76 tall.
-pub(super) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
+pub(crate) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
     panel(area);
     let numbers: f32 = columns.iter().map(|c| c.width).sum();
     let right = area.x + area.w - 16.0;
@@ -399,7 +399,7 @@ pub(super) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
 }
 
 /// The six teams of the run with the scores so far. The next one has a ring.
-pub(super) fn draw_fixtures(game: &Game, x: f32, y: f32, gap: f32, radius: f32) {
+pub(crate) fn draw_fixtures(game: &Game, x: f32, y: f32, gap: f32, radius: f32) {
     for (n, team) in game.fixtures.iter().enumerate() {
         let center = vec2(x + n as f32 * gap, y);
         let result = game.results.get(n);

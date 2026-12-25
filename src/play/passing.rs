@@ -1,31 +1,31 @@
 //! Ball flight and pass planning. A pass is aimed at a place, not a player: the
 //! planner compares when the ball, the receiver and every opponent can get there.
-use super::*;
 use crate::ai::{
     clamp_pitch, in_corner, is_cross_option, nearest_opponent_to, player_speed, threat,
 };
 use crate::keeper::in_own_box;
+use crate::*;
 use macroquad::rand::gen_range;
 
 /// Share of its speed the ball loses per second, so speed falls evenly with distance.
-pub(super) const DRAG: f32 = 0.65;
+pub(crate) const DRAG: f32 = 0.65;
 /// Share of its speed a high pass keeps when it lands.
-pub(super) const LANDING_SPEED: f32 = 0.22;
+pub(crate) const LANDING_SPEED: f32 = 0.22;
 
-pub(super) fn ball_time(speed: f32, distance: f32) -> f32 {
+pub(crate) fn ball_time(speed: f32, distance: f32) -> f32 {
     let left = 1.0 - DRAG * distance / speed.max(1.0);
     if left <= 0.02 { 9.0 } else { -left.ln() / DRAG }
 }
 
 /// A point on a curled path. `bow` is the angle between the first touch and the
 /// straight line; `s` runs from 0 at the start to 1 at the target.
-pub(super) fn arc_point(from: Vec2, to: Vec2, bow: f32, s: f32) -> Vec2 {
+pub(crate) fn arc_point(from: Vec2, to: Vec2, bow: f32, s: f32) -> Vec2 {
     let chord = to - from;
     from + chord * s + chord.perp() * (2.0 * (bow * 0.5).tan() * s * (1.0 - s))
 }
 
 /// Seconds until this player can touch a ball at `point`.
-pub(super) fn travel_time(p: &Player, point: Vec2) -> f32 {
+pub(crate) fn travel_time(p: &Player, point: Vec2) -> f32 {
     let distance = (p.pos.distance(point) - PLAYER_R - BALL_R).max(0.0);
     p.stun_timer + distance / (player_speed(p) * 1.25)
 }
@@ -52,7 +52,7 @@ fn ball_after(ball: &Ball, seconds: f32) -> Vec2 {
 }
 
 /// The first place this player can meet the moving ball, and how long it takes.
-pub(super) fn intercept(game: &Game, i: usize) -> (Vec2, f32) {
+pub(crate) fn intercept(game: &Game, i: usize) -> (Vec2, f32) {
     let p = &game.players[i];
     // Nobody reaches a high pass before it comes down.
     let lands = game.ball.landing().map_or(0.0, |(_, lands)| lands);
@@ -67,7 +67,7 @@ pub(super) fn intercept(game: &Game, i: usize) -> (Vec2, f32) {
     (point, travel_time(p, point).max(1.6))
 }
 
-pub(super) fn max_pass_speed(p: &Player) -> f32 {
+pub(crate) fn max_pass_speed(p: &Player) -> f32 {
     let quarterback = if p.has(Ability::Quarterback) {
         1.4
     } else {
@@ -77,12 +77,12 @@ pub(super) fn max_pass_speed(p: &Player) -> f32 {
 }
 
 /// Fast enough to arrive with `arrival` speed left, within what the player can do.
-pub(super) fn pass_speed(p: &Player, distance: f32, arrival: f32) -> f32 {
+pub(crate) fn pass_speed(p: &Player, distance: f32, arrival: f32) -> f32 {
     (arrival + DRAG * distance).clamp(280.0, max_pass_speed(p))
 }
 
 /// Speed of a ball into space: as firm as the runner can still catch up with.
-pub(super) fn through_speed(p: &Player, runner: &Player, point: Vec2) -> f32 {
+pub(crate) fn through_speed(p: &Player, runner: &Player, point: Vec2) -> f32 {
     let distance = p.pos.distance(point);
     let run = travel_time(runner, point);
     let speeds = [240.0, 190.0, 140.0].map(|arrival| pass_speed(p, distance, arrival));
@@ -118,7 +118,7 @@ fn safety_margin(
 }
 
 /// 0 to 1: how likely a pass is to get through.
-pub(super) fn pass_safety(
+pub(crate) fn pass_safety(
     game: &Game,
     i: usize,
     receiver: usize,
@@ -133,14 +133,14 @@ pub(super) fn pass_safety(
 }
 
 /// Speed of a high pass. It keeps this until it lands, so it beats any ground pass.
-pub(super) fn aerial_speed(p: &Player, distance: f32) -> f32 {
+pub(crate) fn aerial_speed(p: &Player, distance: f32) -> f32 {
     let airmail = if p.has(Ability::Airmail) { 1.35 } else { 1.0 };
     // Short ones still need a moment in the air.
     ((560.0 + p.stats.pass * 45.0) * airmail).min(distance / 0.35 * airmail)
 }
 
 /// 0 to 1: how likely the receiver is to be first where a high pass lands.
-pub(super) fn aerial_safety(game: &Game, i: usize, receiver: usize, to: Vec2) -> f32 {
+pub(crate) fn aerial_safety(game: &Game, i: usize, receiver: usize, to: Vec2) -> f32 {
     let p = &game.players[i];
     let distance = p.pos.distance(to);
     let lands = distance / aerial_speed(p, distance);
@@ -156,7 +156,7 @@ pub(super) fn aerial_safety(game: &Game, i: usize, receiver: usize, to: Vec2) ->
 
 /// Turn a kicked ball toward its target: passes toward the receiver, shots back
 /// inside the posts. Better passers and shooters get more of it.
-pub(super) fn home_in(game: &mut Game, dt: f32) {
+pub(crate) fn home_in(game: &mut Game, dt: f32) {
     let ball = &game.ball;
     // A curling or swerving ball already has a path of its own.
     let Some(kicker) = ball
@@ -207,19 +207,19 @@ pub(super) fn home_in(game: &mut Game, dt: f32) {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PassPlan {
-    pub(super) receiver: usize,
-    pub(super) point: Vec2,
-    pub(super) speed: f32,
-    pub(super) bow: f32,
-    pub(super) through: bool,
-    pub(super) aerial: bool,
-    pub(super) score: f32,
+pub(crate) struct PassPlan {
+    pub(crate) receiver: usize,
+    pub(crate) point: Vec2,
+    pub(crate) speed: f32,
+    pub(crate) bow: f32,
+    pub(crate) through: bool,
+    pub(crate) aerial: bool,
+    pub(crate) score: f32,
 }
 
 /// The best pass on: to feet, to the side away from pressure, or into space.
 /// `any_range` is for a player who has to get rid of the ball.
-pub(super) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<PassPlan> {
+pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<PassPlan> {
     let passer = &game.players[from];
     let side = passer.side;
     let origin = passer.pos;

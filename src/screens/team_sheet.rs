@@ -1,6 +1,5 @@
 //! The screen before every match: your line-up on a tactics board, one player in
 //! detail, and who is waiting on the other side.
-use super::*;
 use crate::app::App;
 use crate::render::{
     draw_pitch_lines, draw_portrait, draw_team_face, quality_color, role_color, upgrade_color,
@@ -10,6 +9,7 @@ use crate::squad::{ARCHETYPES, FORMATIONS, ITEM_SLOTS, ITEMS, PLACES, archetype}
 use crate::ui::draw_text;
 use crate::ui::*;
 use crate::upgrades::title_of;
+use crate::*;
 
 const BOARD: Rect = Rect::new(32.0, 96.0, 468.0, 456.0);
 const CARD: Rect = Rect::new(520.0, 96.0, 376.0, 616.0);
@@ -20,11 +20,11 @@ const DISC: f32 = 25.0;
 
 /// What is being looked at and dragged on the board.
 #[derive(Default)]
-pub(super) struct Board {
-    pub(super) picked: usize,
-    pub(super) drag: Option<usize>,
+pub(crate) struct Board {
+    pub(crate) picked: usize,
+    pub(crate) drag: Option<usize>,
     /// Shown under the item slots after pressing one.
-    pub(super) items_open: bool,
+    pub(crate) items_open: bool,
 }
 
 fn spot(formation: usize, place: usize) -> Vec2 {
@@ -36,7 +36,7 @@ fn spot(formation: usize, place: usize) -> Vec2 {
 }
 
 /// Swaps two places. Players keep their upgrades and their records.
-pub(super) fn swap_places(app: &mut App, a: usize, b: usize) {
+pub(crate) fn swap_places(app: &mut App, a: usize, b: usize) {
     if a == b || a > 3 || b > 3 {
         return;
     }
@@ -48,7 +48,7 @@ pub(super) fn swap_places(app: &mut App, a: usize, b: usize) {
     app.board.picked = b;
 }
 
-pub(super) fn show(app: &mut App) {
+pub(crate) fn show(app: &mut App) {
     cover(BASE);
     draw_text("Team sheet", 32.0, 68.0, TITLE, TEXT);
     let note = if app.game.stage == 1 {
