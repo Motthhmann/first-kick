@@ -1,5 +1,7 @@
 //! Colours, text and widgets shared by every screen. Widgets draw themselves and
 //! report clicks in one call, so each layout is written down once.
+use crate::pen::{mix, placed};
+use crate::tips::Tip;
 use crate::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -72,9 +74,10 @@ fn cached_size(pixels: f32) -> f32 {
         p if p <= 20.0 => 1.0,
         p if p <= 40.0 => 2.0,
         p if p <= 80.0 => 8.0,
-        _ => 32.0,
+        // A sheet of letters this large takes tens of megabytes, so there is only one.
+        _ => return 160.0,
     };
-    ((pixels / step).round() * step).clamp(1.0, 192.0)
+    ((pixels / step).round() * step).max(1.0)
 }
 
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
@@ -277,6 +280,10 @@ pub(crate) struct Ui {
     // The widget under the mouse or the keyboard focus, in this frame and the last.
     over: Option<usize>,
     was_over: Option<usize>,
+    // What the bubble is about in this frame, and how long it has been up.
+    tip: Option<(Rect, Tip)>,
+    tip_over: Option<Rect>,
+    pub(crate) tip_age: f32,
     /// Sounds to play this frame.
     pub(crate) cues: Vec<Cue>,
 }
@@ -327,6 +334,7 @@ impl Ui {
         self.focus = None;
         self.count = 0;
         self.over = None;
+        self.tip = None;
         self.pressed = false;
         self.enter = false;
     }
@@ -425,7 +433,8 @@ impl Ui {
         let on = hit.hover || hit.focus;
         if on {
             round_rect(area, 9.0, RAISED);
-            render::draw_ball(vec2(area.x + 24.0, area.y + area.h * 0.5));
+            let turn = get_time() as f32 * 1.6;
+            balls::draw_yours(vec2(area.x + 24.0, area.y + area.h * 0.5), BALL_R, turn);
         }
         focus_ring(area, 9.0, hit);
         let color = if on { TEXT } else { SOFT };
@@ -439,6 +448,28 @@ impl Ui {
         hit.clicked
     }
 
+    /// Has a bubble pop up while the mouse is on `area`. The last one asked for wins, so
+    /// something small can sit on something large.
+    pub(crate) fn explain(&mut self, area: Rect, about: impl FnOnce() -> Tip) {
+        if area.contains(self.mouse) {
+            self.tip = Some((area, about()));
+        }
+    }
+
+    /// Call after everything the bubble should cover.
+    pub(crate) fn draw_tip(&mut self) {
+        let Some((area, tip)) = self.tip.take() else {
+            self.tip_over = None;
+            return;
+        };
+        if self.tip_over != Some(area) {
+            self.tip_over = Some(area);
+            self.tip_age = 0.0;
+        }
+        self.tip_age += get_frame_time();
+        bubble(area, &tip, self.tip_age);
+    }
+
     /// A short fade when a screen opens. Call after everything else is drawn.
     pub(crate) fn fade_in(&self) {
         let left = (1.0 - self.age / 0.22).clamp(0.0, 1.0);
@@ -446,6 +477,81 @@ impl Ui {
             cover(fade(BASE, left * left * left));
         }
     }
+}
+
+// Grows out of what it is about, a little too far, and settles.
+fn bubble(area: Rect, tip: &Tip, age: f32) {
+    const WIDTH: f32 = 340.0;
+    const TAIL: f32 = 13.0;
+    const TEXT_SIZE: f32 = 18.0;
+    let room = WIDTH - 36.0;
+    let lines: Vec<(Vec<String>, Color)> = tip
+        .lines
+        .iter()
+        .map(|(text, color)| (wrapped(text, room, TEXT_SIZE), *color))
+        .collect();
+    let rows: usize = lines.iter().map(|(rows, _)| rows.len()).sum();
+    let bar = if tip.progress.is_some() { 30.0 } else { 0.0 };
+    let height = 50.0 + rows as f32 * 24.0 + lines.len() as f32 * 5.0 + bar + 8.0;
+    let above = area.y - TAIL - height > 6.0;
+    let point = vec2(
+        (area.x + area.w * 0.5).clamp(40.0, W - 40.0),
+        if above {
+            area.y - 2.0
+        } else {
+            area.y + area.h + 2.0
+        },
+    );
+    let left = (point.x - WIDTH * 0.5).clamp(8.0, W - WIDTH - 8.0) - point.x;
+    let top = if above { -TAIL - height } else { TAIL };
+    let t = (age / 0.20).min(1.0) - 1.0;
+    let grown = (1.0 + 2.9 * t * t * t + 1.9 * t * t).max(0.02);
+    placed(point, 0.0, vec2(grown, grown), || {
+        let edge = mix(tip.color, BASE, 0.25);
+        let near = if above { -TAIL - 1.0 } else { TAIL + 1.0 };
+        let tail = |half: f32, tip: f32, color: Color| {
+            draw_triangle(vec2(-half, near), vec2(half, near), vec2(0.0, tip), color);
+        };
+        let body = Rect::new(left, top, WIDTH, height);
+        round_rect(
+            Rect::new(left + 3.0, top + 5.0, WIDTH, height),
+            18.0,
+            fade(BLACK, 0.35),
+        );
+        tail(13.0, 0.0, edge);
+        round_rect(body, 18.0, edge);
+        let inner = Rect::new(left + 2.0, top + 2.0, WIDTH - 4.0, height - 4.0);
+        round_rect(inner, 16.0, RAISED);
+        tail(10.0, near * 0.28, RAISED);
+        let x = left + 18.0;
+        let mut at = x;
+        for _ in 0..tip.pips {
+            draw_circle(at + 5.0, top + 26.0, 5.0, tip.color);
+            at += 15.0;
+        }
+        at += if tip.pips > 0 { 6.0 } else { 0.0 };
+        draw_text(&tip.title, at, top + 33.0, 23.0, tip.color);
+        draw_right(&tip.note, left + WIDTH - 18.0, top + 32.0, SMALL, MUTED);
+        let mut y = top + 60.0;
+        for (rows, color) in &lines {
+            for row in rows {
+                draw_text(row, x, y, TEXT_SIZE, *color);
+                y += 24.0;
+            }
+            y += 5.0;
+        }
+        if let Some((done, all)) = tip.progress {
+            let gap = 5.0;
+            let wide = ((room - 48.0) - gap * (all - 1) as f32) / all as f32;
+            for n in 0..all {
+                let color = if n < done { tip.color } else { HOVER };
+                let x = x + n as f32 * (wide + gap);
+                round_rect(Rect::new(x, y - 8.0, wide, 10.0), 5.0, color);
+            }
+            let text = format!("{done}/{all}");
+            draw_right(&text, left + WIDTH - 18.0, y + 3.0, TEXT_SIZE, TEXT);
+        }
+    });
 }
 
 pub(crate) fn focus_ring(area: Rect, radius: f32, hit: Hit) {
@@ -466,9 +572,10 @@ mod tests {
             let wanted = n as f32 * 0.1;
             let size = cached_size(wanted);
             sizes.insert(size as u32);
-            assert!((size / wanted - 1.0).abs() < 0.2, "{wanted} became {size}");
+            let near = if wanted <= 80.0 { 0.2 } else { 1.0 };
+            assert!((size / wanted - 1.0).abs() < near, "{wanted} became {size}");
         }
-        assert!(sizes.len() < 34, "{} sizes", sizes.len());
+        assert!(sizes.len() < 31, "{} sizes", sizes.len());
     }
 
     const A: Rect = Rect::new(0.0, 0.0, 10.0, 10.0);

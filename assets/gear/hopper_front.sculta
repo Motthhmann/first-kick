@@ -1,0 +1,4 @@
+_a = sweep(ellipse2d(0.045,0.045), bezier([(0.22,-0.3,0.86),(0.40,-0.3,1.55),(1.05,-0.3,1.62)], segs=18), scales=[1.2,1.0,0.5], cap="round")
+a1 = _a | mat("feeler", color=(0.24,0.46,0.15), roughness=0.4)
+a2 = _a | mirror(x) | mat("feeler2", color=(0.24,0.46,0.15), roughness=0.4)
+b = [sphere(0.09) | move(s*1.05,-0.3,1.62) for s in [-1,1]] | mat("tip", color=(0.90,0.82,0.36), roughness=0.3)

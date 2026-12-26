@@ -123,6 +123,7 @@ fn draw_slots(p: &Player, center: Vec2, radius: f32, behind: bool, slots: &[Slot
 
 /// What hangs behind the body. Call before drawing it.
 pub(crate) fn draw_behind(p: &Player, center: Vec2, radius: f32) {
+    gadget_art::draw_tentacles(p, center, radius);
     use Slot::*;
     draw_slots(p, center, radius, true, &[Back, Arms, Head, Face, Body]);
 }
@@ -152,6 +153,7 @@ pub(crate) fn draw_leg(p: &Player, pen: &Pen, leg: Leg) {
 /// Everything there is to wear.
 pub(crate) mod looks {
     use super::*;
+    use crate::gadget_art::Gear as G;
     use crate::pen::{mix, turned};
     use std::f32::consts::TAU;
 
@@ -192,6 +194,48 @@ pub(crate) mod looks {
     const EYE: At = (0.31, -0.22);
     const BOTH: [f32; 2] = [-1.0, 1.0];
 
+    // ---- Modelled in Sculta
+
+    pub(crate) const RAM_HORNS: Cosmetic = worn("Ram horns", Slot::Head, |pen| pen.wear(G::Ram));
+    pub(crate) const WHEELIE_BIN: Cosmetic =
+        worn("Wheelie bin", Slot::Head, |pen| pen.wear(G::Bin));
+    pub(crate) const BERET: Cosmetic =
+        worn("Painter's beret", Slot::Head, |pen| pen.wear(G::Beret));
+    pub(crate) const LASER_SIGHT: Cosmetic = worn("Laser sight", Slot::Face, |pen| {
+        pen.wear(G::Laser);
+        if !pen.behind {
+            let glow = 0.25 + 0.15 * (pen.time * 6.0).sin();
+            pen.disc(0.72, -0.62, 0.34, clear(0xff2a30, glow));
+        }
+    });
+    pub(crate) const COMET: Cosmetic = worn("Comet", Slot::Head, |pen| pen.wear(G::Comet));
+    pub(crate) const METEOR: Cosmetic = worn("Meteor", Slot::Head, |pen| {
+        if pen.behind {
+            for n in 0..4 {
+                let at = n as f32;
+                let color = if n % 2 == 0 { 0xff7a1e } else { 0xffc24a };
+                pen.flame(-1.0 + at * 0.34, -1.10, 0.36, 0.85, at, hex(color));
+            }
+        }
+        pen.wear(G::Meteor);
+    });
+
+    pub(crate) const PERISCOPE: Cosmetic =
+        worn("Periscope", Slot::Head, |pen| pen.wear(G::Periscope));
+    pub(crate) const TRAFFIC_CONE: Cosmetic =
+        worn("Traffic cone", Slot::Head, |pen| pen.wear(G::Cone));
+    pub(crate) const CARDBOARD_BOX: Cosmetic =
+        worn("Cardboard box", Slot::Head, |pen| pen.wear(G::Box));
+    pub(crate) const HONEY_POT: Cosmetic = worn("Honey pot", Slot::Head, |pen| pen.wear(G::Honey));
+    pub(crate) const OCTOPUS: Cosmetic = worn("Octopus", Slot::Head, |pen| pen.wear(G::Octopus));
+    pub(crate) const KRAKEN: Cosmetic = worn("Kraken", Slot::Head, |pen| pen.wear(G::Kraken));
+    pub(crate) const ICE_CROWN: Cosmetic = worn("Ice crown", Slot::Head, |pen| pen.wear(G::Ice));
+    pub(crate) const MAMMOTH: Cosmetic =
+        worn("Woolly mammoth", Slot::Head, |pen| pen.wear(G::Mammoth));
+    pub(crate) const FOGHORN: Cosmetic = worn("Foghorns", Slot::Back, |pen| pen.wear(G::Horn));
+    pub(crate) const OVEN_MITTS: Cosmetic =
+        worn("Oven mitts", Slot::Arms, |pen| pen.wear(G::Mitts));
+
     // ---- Legs
 
     fn limb(pen: &Pen, leg: Leg, color: Color) {
@@ -229,6 +273,47 @@ pub(crate) mod looks {
             0.07,
             WHITE,
         );
+    });
+
+    // One very big bare toe.
+    pub(crate) const BIG_TOE: Cosmetic = legs("Big toe", |pen, leg| {
+        limb(pen, leg, INK);
+        let (x, y) = leg.foot;
+        let s = leg.side;
+        let skin = hex(0xf2b48c);
+        pen.oval(x + s * 0.02, y + 0.02, 0.38, 0.24, 0.0, skin);
+        for n in 0..3 {
+            let n = n as f32;
+            pen.oval(x - s * (0.02 + n * 0.13), y + 0.20, 0.08, 0.09, 0.0, skin);
+        }
+        pen.oval(x + s * 0.32, y + 0.08, 0.25, 0.23, 0.0, skin);
+        pen.oval_flat(x + s * 0.38, y + 0.02, 0.13, 0.11, 0.0, hex(0xfff0e4));
+        // It has been stubbed before.
+        pen.ribbon(
+            &[(x + s * 0.12, y - 0.10), (x + s * 0.30, y - 0.04)],
+            0.09,
+            0.09,
+            hex(0xfadfbf),
+        );
+    });
+
+    pub(crate) const THUNDER_THIGHS: Cosmetic = legs("Thunder thighs", |pen, leg| {
+        pen.ribbon(&[leg.hip, along(leg, 0.65)], 0.66, 0.44, hex(0x3b4a8f));
+        pen.ribbon(&[along(leg, 0.55), leg.foot], 0.36, 0.30, INK);
+        let (x, y) = along(leg, 0.32);
+        let flash = 0.5 + 0.5 * (pen.time * 9.0 + leg.side).sin().max(0.0);
+        pen.flat(
+            &[
+                (x + 0.08, y - 0.26),
+                (x - 0.13, y + 0.04),
+                (x - 0.01, y + 0.04),
+                (x - 0.08, y + 0.28),
+                (x + 0.15, y - 0.05),
+                (x + 0.03, y - 0.05),
+            ],
+            mix(GOLD, WHITE, flash),
+        );
+        shoe(pen, leg, hex(0x2b3566), hex(0x171d3a));
     });
 
     pub(crate) const CURLED_BOOTS: Cosmetic = legs("Curled boots", |pen, leg| {
@@ -1724,30 +1809,11 @@ pub(crate) mod looks {
         high_collar(pen, hex(0x231a2c), GOLD);
     });
 
-    pub(crate) const TENTACLES: Cosmetic = worn("Tentacles", Slot::Back, |pen| {
-        let skin = hex(0x9a5bd0);
-        if !pen.behind {
-            return;
-        }
-        for s in BOTH {
-            for n in 0..4 {
-                let base = -0.95 + n as f32 * 0.62;
-                let arm: Vec<At> = (0..9)
-                    .map(|i| {
-                        let d = i as f32 / 8.0;
-                        let curl =
-                            base + (pen.time * 2.4 + n as f32 * 1.4 - d * 3.4).sin() * 0.42 * d;
-                        let r = 0.55 + d * 1.35;
-                        (s * curl.cos() * r, curl.sin() * r + 0.05)
-                    })
-                    .collect();
-                pen.line(&arm, 0.36, 0.08, skin);
-                for (i, (x, y)) in arm.iter().enumerate().skip(3).step_by(2) {
-                    pen.disc(*x, *y, 0.10 - i as f32 * 0.008, hex(0xe9c6ff));
-                }
-            }
-        }
-    });
+    pub(crate) const GRASSHOPPER: Cosmetic =
+        worn("Grasshopper legs", Slot::Back, |pen| pen.wear(G::Hopper));
+    pub(crate) const PORTAL_FRAME: Cosmetic =
+        worn("Portal frame", Slot::Back, |pen| pen.wear(G::Portal));
+    pub(crate) const WORMHOLE: Cosmetic = worn("Wormhole", Slot::Back, |pen| pen.wear(G::Wormhole));
 
     // ---- Bodies. The shirt number goes on top of these.
 

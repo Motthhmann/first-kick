@@ -6,11 +6,14 @@ mod screens;
 mod version;
 
 use play::{
-    abilities, ai, controls, cosmetics, diagnostics, dribble, duel, gameplay, keeper, passing, pen,
-    render, sound,
+    abilities, ai, balls, controls, cosmetics, diagnostics, dribble, duel, gadget_art, gadgets,
+    gameplay, headers, keeper, passing, pen, render, sound,
 };
-use run::{names, record, seed, settings, squad, teams, upgrades};
-use screens::{app, celebration, menu, results, team_sheet, ui};
+use run::{names, record, seed, settings, shouts, squad, teams, upgrades};
+use screens::{
+    app, celebration, concede_scenes, endings, goal_scenes, menu, results, stage, team_sheet, tips,
+    ui,
+};
 
 use abilities::Ability;
 use macroquad::prelude::*;
@@ -105,7 +108,18 @@ enum PlayerRole {
     Enforcer,
     Anchor,
     Sweeper,
+    // In goal.
     Keeper,
+    Wall,
+    Acrobat,
+    Rover,
+}
+
+impl PlayerRole {
+    fn is_keeper(self) -> bool {
+        use PlayerRole::*;
+        matches!(self, Keeper | Wall | Acrobat | Rover)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,6 +155,66 @@ struct Stats {
 }
 
 impl Stats {
+    /// Shot, composure, dribble, speed, stamina, pass, vision, IQ, tackle and physique.
+    const fn spread(v: [f32; 10]) -> Self {
+        Self {
+            shot: v[0],
+            composure: v[1],
+            dribble: v[2],
+            speed: v[3],
+            stamina: v[4],
+            pass: v[5],
+            vision: v[6],
+            iq: v[7],
+            tackle: v[8],
+            physique: v[9],
+            ..Self::field()
+        }
+    }
+    /// The same ten in the same order.
+    fn field_list(&self) -> [f32; 10] {
+        [
+            self.shot,
+            self.composure,
+            self.dribble,
+            self.speed,
+            self.stamina,
+            self.pass,
+            self.vision,
+            self.iq,
+            self.tackle,
+            self.physique,
+        ]
+    }
+    /// Dive, hands, height, agility, reaction, stamina, pass, vision and IQ of a keeper.
+    const fn goal(v: [f32; 9]) -> Self {
+        Self {
+            dive: v[0],
+            hands: v[1],
+            height: v[2],
+            agility: v[3],
+            reaction: v[4],
+            stamina: v[5],
+            pass: v[6],
+            vision: v[7],
+            iq: v[8],
+            ..Self::keeper()
+        }
+    }
+    /// The same nine in the same order.
+    fn goal_list(&self) -> [f32; 9] {
+        [
+            self.dive,
+            self.hands,
+            self.height,
+            self.agility,
+            self.reaction,
+            self.stamina,
+            self.pass,
+            self.vision,
+            self.iq,
+        ]
+    }
     const fn field() -> Self {
         Self {
             shot: 5.,
@@ -218,6 +292,10 @@ struct Player {
     pass_speed: f32,
     shot_curve: f32,
     shot_power: f32,
+    // How much of their usual cone is left. Lower is more accurate.
+    steady: f32,
+    // Extra reach and power in the air.
+    spring: f32,
     control: f32,
     tackle_reach: f32,
     retention: f32,
@@ -249,6 +327,8 @@ struct Player {
     dive_dir: Vec2,
     dive_timer: f32,
     dive_cooldown: f32,
+    // Time left of a jump for a high ball.
+    jump_timer: f32,
     // Which look they wear: 0 is your own plain kit, then the teams.
     kit: usize,
     // Upgrades picked in this run, in order.
@@ -273,6 +353,13 @@ struct Player {
     snowball: f32,
     // Balls won by a Count, which are never lost again.
     blood: f32,
+    // Share of shots they hold on top of what their hands are good for.
+    grip: f32,
+    // A keeper who was passed to by a teammate has to use their feet.
+    feet: bool,
+    gear: gadgets::Gear,
+    // Frozen stiff for this long.
+    iced: f32,
     // Goals a keeper with Nine Lives can still claw off the line, and saves
     // toward the next one.
     lives: u32,
@@ -293,7 +380,7 @@ impl Player {
             name,
             number,
             side,
-            keeper: role == PlayerRole::Keeper,
+            keeper: role.is_keeper(),
             role,
             pos: Vec2::ZERO,
             move_target: None,
@@ -309,6 +396,8 @@ impl Player {
             pass_speed: 0.,
             shot_curve: 0.,
             shot_power: 0.,
+            steady: 1.,
+            spring: 0.,
             control: 0.,
             tackle_reach: 0.,
             retention: 0.,
@@ -337,6 +426,7 @@ impl Player {
             dive_dir: Vec2::ZERO,
             dive_timer: 0.,
             dive_cooldown: 0.,
+            jump_timer: 0.,
             kit: 0,
             cards: Vec::new(),
             items: [None; squad::ITEM_SLOTS],
@@ -351,6 +441,10 @@ impl Player {
             feats: Vec::new(),
             snowball: 0.,
             blood: 0.,
+            grip: 0.,
+            feet: false,
+            gear: Default::default(),
+            iced: 0.,
             lives: 0,
             saves_banked: 0,
             aura: 0.,
@@ -388,16 +482,22 @@ impl Player {
         degrees.min(60.0).to_radians()
     }
 
-    // A keeper in their own box cannot be pressed or tackled.
+    // A keeper in their own box cannot be pressed or tackled, unless it was a back pass.
     fn protected(&self) -> bool {
-        self.keeper && keeper::in_own_box(self.side, self.pos)
+        self.keeper && !self.feet && keeper::in_own_box(self.side, self.pos)
     }
 
-    // Extra shot pace from composure, zero at an average 5.
-    fn composed_pace(&self) -> f32 {
-        (self.stats.composure - 5.0) * 12.0
+    /// How far off the ground they are, from 0 to 1 at the top of a jump.
+    fn off_the_ground(&self) -> f32 {
+        let left = (self.jump_timer / JUMP_SECONDS).clamp(0.0, 1.0);
+        (left * std::f32::consts::PI).sin()
     }
 }
+
+/// How long a jump for a high ball takes.
+const JUMP_SECONDS: f32 = 0.36;
+/// A ball this many crossbars high goes over whoever does not jump.
+const OVER_HEADS: f32 = 0.5;
 
 struct Ball {
     pos: Vec2,
@@ -421,6 +521,16 @@ struct Ball {
     aerial: bool,
     // How far from the kick a high pass lands. Zero on the ground.
     flight: f32,
+    // A high shot: how many crossbars high it reaches the goal, and how far that is
+    // from the kick. Zero along the ground.
+    rise: f32,
+    range: f32,
+    header: bool,
+    // Gains speed instead of losing it, and knocks over a keeper who stops it.
+    comet: bool,
+    meteor: bool,
+    // Makes every knuckleball swerve its own way.
+    wave: f32,
     // Where a knuckleball ends up after all its swerving.
     aim: Vec2,
     // The player asked for this pass, so they run to it whatever keys are held.
@@ -434,6 +544,10 @@ struct Ball {
     full_power: bool,
     piercing: bool,
     burning: bool,
+    // Kicked by a keeper who had it in their hands, so it may leave the box first.
+    from_hands: bool,
+    // Seconds left as a block of ice that only the keeper can pick up.
+    frozen: f32,
 }
 
 impl Ball {
@@ -441,6 +555,34 @@ impl Ball {
     fn flying(&self) -> Option<f32> {
         let share = self.kick_pos.distance(self.pos) / self.flight.max(1.0);
         (self.carrier.is_none() && self.flight > 0.0).then_some(share.min(1.0))
+    }
+
+    // How many crossbars above the grass it is.
+    fn height(&self) -> f32 {
+        if let Some(share) = self.flying() {
+            return (0.65 + self.flight * 0.0026) * (share * std::f32::consts::PI).sin();
+        }
+        // Once somebody has blocked it, it is an ordinary ball on the grass.
+        // The same goes for one that has run out of pace.
+        let slow = self.vel.length() < 200.0;
+        if self.carrier.is_some() || !self.is_shot || slow || self.rise <= 0.0 {
+            return 0.0;
+        }
+        let share = self.way_to_goal();
+        self.rise * share + 2.4 * share * (1.0 - share)
+    }
+
+    // How much of its way to the goal a shot has behind it, from 0 to 1.
+    fn way_to_goal(&self) -> f32 {
+        (self.kick_pos.distance(self.pos) / self.range.max(1.0)).min(1.0)
+    }
+
+    // A high pass that has come down far enough for somebody's head.
+    fn can_be_headed(&self) -> bool {
+        self.frozen <= 0.0
+            && self
+                .flying()
+                .is_some_and(|share| share >= headers::LOW_ENOUGH)
     }
 
     // Distance and seconds until a high pass lands.
@@ -470,6 +612,12 @@ impl Default for Ball {
             is_cross: false,
             aerial: false,
             flight: 0.,
+            rise: 0.,
+            range: 0.,
+            header: false,
+            comet: false,
+            meteor: false,
+            wave: 0.,
             aim: Vec2::ZERO,
             called: false,
             wobble: false,
@@ -479,6 +627,8 @@ impl Default for Ball {
             full_power: false,
             piercing: false,
             burning: false,
+            from_hands: false,
+            frozen: 0.,
         }
     }
 }
@@ -490,6 +640,36 @@ struct Call {
     point: Vec2,
     life: f32,
 }
+
+// A spot a teammate was sent to. Nobody has passed there yet.
+#[derive(Clone, Copy)]
+struct Run {
+    to: Vec2,
+    life: f32,
+    // Seconds they have been waiting there.
+    waited: f32,
+}
+
+// Play stands still while this runs down. It goes on a little below zero, for the last word.
+struct Countdown {
+    // Real seconds.
+    left: f32,
+    // Seconds for each number.
+    beat: f32,
+    kind: CountKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CountKind {
+    // Before the first kick, with both teams introduced.
+    Opening,
+    Restart,
+    // Back from the pause menu.
+    Resume,
+}
+
+// How long the teams are introduced before the numbers start.
+const INTRO: f32 = 2.0;
 
 struct FakeBall {
     pos: Vec2,
@@ -508,32 +688,42 @@ struct Kick {
     through: bool,
     // Over everyone's heads, landing at `to`.
     aerial: bool,
+    // A shot that is meant to go in this many crossbars high. Zero along the ground.
+    rise: f32,
+    header: bool,
 }
 
 impl Kick {
-    fn shot(to: Vec2, speed: f32) -> Self {
+    /// A ball along the ground for nobody in particular.
+    fn along(to: Vec2, speed: f32) -> Self {
         Self {
             to,
             speed,
             bow: 0.,
-            shot: true,
+            shot: false,
             full_power: false,
             receiver: None,
             through: false,
             aerial: false,
+            rise: 0.,
+            header: false,
+        }
+    }
+
+    fn shot(to: Vec2, speed: f32) -> Self {
+        Self {
+            shot: true,
+            ..Self::along(to, speed)
         }
     }
 
     fn pass(plan: &passing::PassPlan) -> Self {
         Self {
-            to: plan.point,
-            speed: plan.speed,
             bow: plan.bow,
-            shot: false,
-            full_power: false,
             receiver: Some(plan.receiver),
             through: plan.through,
             aerial: plan.aerial,
+            ..Self::along(plan.point, plan.speed)
         }
     }
 }
@@ -600,6 +790,8 @@ struct Particle {
 }
 
 struct Game {
+    // What your team is called.
+    team: String,
     players: Vec<Player>,
     ball: Ball,
     selected: usize,
@@ -618,6 +810,9 @@ struct Game {
     receiver: Option<usize>,
     // Where the player has asked a teammate to pass to.
     call: Option<Call>,
+    // Where teammates have been sent, one spot for each of the four.
+    runs: [Option<Run>; 4],
+    countdown: Option<Countdown>,
     // A pass is coming to the selected player, who runs to it alone until the
     // movement keys change from what they were at the kick.
     auto_run: Option<Vec2>,
@@ -626,6 +821,13 @@ struct Game {
     restart_timer: f32,
     // The key for a high pass is held.
     lofted: bool,
+    // Where the selected player will head a high ball, while the button is held.
+    heading: Option<Vec2>,
+    // Where the ball has just been: the place, how high, and how long ago.
+    trail: Vec<(Vec2, f32, f32)>,
+    // How the ball lies, and where it was when that was worked out.
+    spin: Quat,
+    spun_at: Vec2,
     // How far the selected player has charged a slide, from 0 to 1.
     tackle_charge: Option<f32>,
     popups: Vec<FloatingPhrase>,
@@ -635,6 +837,8 @@ struct Game {
     kick_side: Side,
     winner: Option<Side>,
     celebration_timer: f32,
+    // The scene after a goal or a match, and what is said in it.
+    party: celebration::Party,
     next_phase: Phase,
     possession_grace: f32,
     grace_carrier: Option<usize>,
@@ -708,6 +912,7 @@ impl Game {
     /// A new run, waiting on the team sheet before the first match.
     fn start(loadout: &squad::Loadout, settings: &settings::Settings, seed: seed::Seed) -> Self {
         let mut game = Self {
+            team: loadout.team_name(&seed),
             players: loadout.players(),
             ball: Ball::default(),
             selected: 0,
@@ -723,6 +928,8 @@ impl Game {
             charge: 0.,
             receiver: None,
             call: None,
+            runs: [None; 4],
+            countdown: None,
             auto_run: None,
             last_movement: Vec2::ZERO,
             restart_timer: 0.,
@@ -735,6 +942,7 @@ impl Game {
             kick_side: Side::Home,
             winner: None,
             celebration_timer: 0.,
+            party: Default::default(),
             next_phase: Phase::ChoosePlayer,
             possession_grace: 0.,
             grace_carrier: None,
@@ -771,6 +979,10 @@ impl Game {
             since_turnover: 9.,
             combo: [0; 2],
             cues: Vec::new(),
+            heading: None,
+            trail: Vec::new(),
+            spin: Quat::IDENTITY,
+            spun_at: Vec2::ZERO,
         };
         teams::line_up(&mut game);
         place_players(&mut game.players);
@@ -782,17 +994,35 @@ impl Game {
         &teams::TEAMS[self.fixtures[self.stage - 1]]
     }
 
+    /// "Match 3 of 8", or what the last three are called on the way to the cup.
+    fn round(&self) -> String {
+        match RUN_LENGTH - self.stage {
+            0 => "The final".to_owned(),
+            1 => "Semi-final".to_owned(),
+            2 => "Quarter-final".to_owned(),
+            _ => format!("Match {} of {RUN_LENGTH}", self.stage),
+        }
+    }
+
+    /// The match the Moth Cup is handed out after.
+    fn is_final(&self) -> bool {
+        self.stage == RUN_LENGTH
+    }
+
     /// From the team sheet onto the pitch.
     fn kick_off(&mut self) {
         self.time_left = settings::LENGTHS[self.settings.length].1;
         self.phase = Phase::Playing;
         self.mouse_busy = true;
         self.reset_kickoff(Side::Home);
+        self.count_in(CountKind::Opening);
         for keeper in [4, 9] {
             let p = &mut self.players[keeper];
             p.lives = p.has(Ability::NineLives) as u32;
             p.saves_banked = 0;
+            gadgets::fill(p);
         }
+        gadgets::stand_up(self);
         self.toast(&format!("Kick off against {}", self.opponent().name));
     }
 
@@ -801,8 +1031,48 @@ impl Game {
         self.phase != Phase::Summary && (self.phase != Phase::TeamSheet || self.stage > 1)
     }
 
+    /// Back to the middle after a goal, with a countdown.
+    fn restart(&mut self, side: Side) {
+        self.reset_kickoff(side);
+        self.count_in(CountKind::Restart);
+    }
+
+    /// Leaves the pause menu. Nobody has to find the ball in the first split second.
+    fn resume(&mut self) {
+        self.paused = false;
+        self.mouse_busy = true;
+        if self.phase == Phase::Playing && self.countdown.as_ref().is_none_or(|c| c.left <= 0.0) {
+            self.count_in(CountKind::Resume);
+        }
+    }
+
+    /// Three, two, one. Computer matches do not wait.
+    fn count_in(&mut self, kind: CountKind) {
+        if self.autoplay {
+            return;
+        }
+        let (beat, intro) = match kind {
+            CountKind::Opening => (0.75, INTRO),
+            CountKind::Restart => (0.55, 0.0),
+            CountKind::Resume => (0.42, 0.0),
+        };
+        self.countdown = Some(Countdown {
+            left: beat * 3.0 + intro,
+            beat,
+            kind,
+        });
+        // The whistle goes when it ends.
+        self.cues.retain(|c| *c != Cue::Whistle);
+        self.cue(if kind == CountKind::Opening {
+            Cue::Swoosh
+        } else {
+            Cue::Count
+        });
+    }
+
     fn reset_kickoff(&mut self, side: Side) {
         place_players(&mut self.players);
+        self.selected = if self.selected < 4 { self.selected } else { 0 };
         let kicker = if side == Side::Home {
             self.selected.min(3)
         } else {
@@ -814,6 +1084,7 @@ impl Game {
             last_side: side,
             ..Default::default()
         };
+        gadgets::stand_up(self);
         self.decoys.clear();
         self.fake_ball = None;
         self.last_pass = None;
@@ -824,6 +1095,8 @@ impl Game {
         self.kick_side = side;
         self.receiver = None;
         self.call = None;
+        self.runs = [None; 4];
+        self.countdown = None;
         self.auto_run = None;
         self.tackle_charge = None;
         self.restart_timer = 0.0;
@@ -842,6 +1115,16 @@ impl Game {
         }
     }
 
+    /// Can the person at the mouse be this player right now? The keeper only counts
+    /// while they are out playing football.
+    fn playable(&self, i: usize) -> bool {
+        let Some(p) = self.players.get(i) else {
+            return false;
+        };
+        let out = p.has(Ability::RushKeeper) && !keeper::in_own_box(p.side, p.pos);
+        i < 4 || (i == 4 && out && self.ball.last_side == Side::Home)
+    }
+
     // How full the carrier's pressure bar is, from 0 to 1.
     fn strain(&self) -> f32 {
         self.ball.carrier.map_or(0.0, |c| {
@@ -849,6 +1132,16 @@ impl Game {
         })
     }
 
+    /// A kick as good as the player is: it leaves along one of the lines of their cone.
+    fn strike(&mut self, i: usize, kick: Kick) {
+        let kick = passing::stray(self, i, kick);
+        if kick.shot {
+            gadgets::honk(self, i);
+        }
+        self.kick(i, kick);
+    }
+
+    /// Kicks the ball exactly there.
     fn kick(&mut self, i: usize, kick: Kick) {
         let is_cross = !kick.shot && ai::is_cross_option(self, i, kick.to);
         let quick = self.hold_time < 0.6;
@@ -858,12 +1151,17 @@ impl Game {
         let p = &mut self.players[i];
         let goal = W * 0.5 + p.side.sign() * (W * 0.5 - 32.0);
         let limit = p.max_curl(kick.shot);
-        let bow = if knuckles {
+        let far_out = passing::far_out(p);
+        let comet = kick.shot && kick.full_power && far_out && p.has(Ability::Comet);
+        let bow = if knuckles || comet {
             0.0
         } else {
             kick.bow.clamp(-limit, limit)
         };
         let direction = Vec2::from_angle(bow).rotate(ai::nrm(kick.to - p.pos));
+        // How far the ball has to go to the goal line, whatever it was aimed at.
+        let way = kick.to - p.pos;
+        let range = way.length() * ((goal - p.pos.x) / way.x).clamp(0.0, 20.0);
         let mut speed = kick.speed;
         if kick.shot {
             if p.has(Ability::Maestro) {
@@ -872,14 +1170,17 @@ impl Game {
             if p.has(Ability::FirstTime) && quick {
                 speed *= 1.25;
             }
-            if p.has(Ability::TotalFootball) {
-                speed *= 1.2;
-            }
-            if p.has(Ability::LongShot) && (goal - p.pos.x).abs() > 300.0 {
+            if p.has(Ability::LongShot) && far_out {
                 speed *= 1.2;
             }
             if p.has(Ability::RoboLeg) && kick.full_power {
                 speed *= 1.3;
+            }
+            if bow.abs() > 0.02 {
+                speed *= 0.92;
+            }
+            if kick.rise > 0.0 && !p.has(Ability::TopBins) {
+                speed *= 0.94;
             }
             if p.has(Ability::HotPotato) {
                 speed *= 1.0 + 0.07 * heat as f32;
@@ -916,12 +1217,23 @@ impl Game {
             through: kick.through,
             is_cross,
             aerial: kick.aerial,
-            aim: vec2(
-                kick.to.x,
+            aim: if knuckles {
+                // Nobody knows quite where it goes, but it tends to find the goal, as
+                // other shots do by homing in.
+                let wild = (range / 380.0).min(1.0) * 26.0;
+                let y = kick.to.y + gen_range(-wild, wild);
+                let inside = ai::GOAL_HALF - BALL_R * 2.0;
+                let near = y.clamp(H * 0.5 - inside, H * 0.5 + inside);
+                vec2(kick.to.x, y + (near - y) * 0.7)
+            } else {
                 kick.to
-                    .y
-                    .clamp(H * 0.35 + BALL_R * 2.0, H * 0.65 - BALL_R * 2.0),
-            ),
+            },
+            wave: gen_range(0.0, std::f32::consts::TAU),
+            rise: if kick.shot { kick.rise } else { 0.0 },
+            range,
+            header: kick.header,
+            comet,
+            meteor: comet && p.has(Ability::Meteor),
             flight: if kick.aerial {
                 p.pos.distance(kick.to)
             } else {
@@ -934,6 +1246,7 @@ impl Game {
             full_power: kick.full_power,
             piercing: kick.full_power && kick.shot && p.has(Ability::Railgun),
             burning: kick.shot && heat >= 5 && p.has(Ability::Inferno),
+            from_hands: !kick.shot && p.protected(),
             ..Default::default()
         };
         self.cue(match (kick.shot, kick.full_power) {
@@ -1088,6 +1401,8 @@ impl Game {
         if magnet {
             abilities::add_feat(self, player, Ability::Magnet);
         }
+        let passed = self.ball.carrier.is_none() && self.ball.aim_target == Some(player);
+        self.players[player].feet = passed && from_teammate;
         self.pressure = 0.0;
         self.hold_time = 0.0;
         self.corner_time = 0.0;
@@ -1109,7 +1424,9 @@ impl Game {
             self.call = None;
         }
         self.fake_ball = None;
-        self.possession_grace = 0.72;
+        let back_pass = self.players[player].keeper && self.players[player].feet;
+        // Going back to the keeper is not a safe place to rest.
+        self.possession_grace = if back_pass { 0.2 } else { 0.72 };
         self.grace_carrier = Some(player);
         if old_side != side {
             self.last_pass = None;
@@ -1193,12 +1510,15 @@ fn place_players(players: &mut [Player]) {
         p.kick_timer = 0.0;
         p.dive_timer = 0.0;
         p.dive_cooldown = 0.0;
+        p.jump_timer = 0.0;
         p.stun_timer = 0.0;
         p.run_timer = 0.0;
         p.mark = None;
         p.free_sprint = 0.0;
         p.nutmeg_open = false;
         p.aura = 0.0;
+        p.iced = 0.0;
+        p.feet = false;
         p.knock = Vec2::ZERO;
     }
 }

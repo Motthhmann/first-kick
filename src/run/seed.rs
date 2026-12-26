@@ -1,5 +1,6 @@
 //! Seeds. A short code decides everything about a run that is not down to play: the
-//! opponents and their order, your players' names and which cards are dealt. The same
+//! opponents and their order, your players' names, your team's name unless you gave it one,
+//! and which cards are dealt. The same
 //! seed with the same choices always gives the same run.
 use macroquad::rand::{RandGenerator, gen_range};
 

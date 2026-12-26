@@ -20,3 +20,7 @@ Whoosh: "Fast whoosh, bamboo swoosh through air, version 2" by zapsplat.com, sou
 From kenney.nl
 
 Menus, cards, saves, slides, blocks and the slam of the name card: "Interface Sounds" and "Impact Sounds" by Kenney
+
+Made for the game
+
+Countdown beeps and the sound for sending a teammate forward are plain tones made with ffmpeg. So are the tentacle, the freeze, the portal and the foghorn.

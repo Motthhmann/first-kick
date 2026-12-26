@@ -25,9 +25,102 @@ pub(crate) fn draw(stream: &RandGenerator, taken: &[&str]) -> &'static str {
     }
 }
 
+/// The longest a team's name can be, so it fits next to the score.
+pub(crate) const LONGEST_CLUB: usize = 18;
+
+const FIRST: [&str; 40] = [
+    "Muddy Knees",
+    "Top Corner",
+    "Half Time",
+    "Wet Socks",
+    "Sunday",
+    "Back Garden",
+    "Bus Stop",
+    "Crossbar",
+    "Night Shift",
+    "Corner Shop",
+    "Puddle Lane",
+    "Loose Change",
+    "Cold Tea",
+    "Left Foot",
+    "Jumpers",
+    "Car Park",
+    "Odd Socks",
+    "Moonlight",
+    "Lamp Post",
+    "Dust Bowl",
+    "Extra Time",
+    "Toe Poke",
+    "Gravel",
+    "Rooftop",
+    "Thunder",
+    "Pigeon",
+    "Biscuit",
+    "Lucky Coin",
+    "Paper Moon",
+    "Old Mill",
+    "Harbour",
+    "Tin Roof",
+    "Windmill",
+    "Red Brick",
+    "Low Tide",
+    "Velcro",
+    "Chimney",
+    "Marmalade",
+    "Lantern",
+    "Kerbside",
+];
+const LAST: [&str; 10] = [
+    "FC",
+    "United",
+    "Rovers",
+    "City",
+    "Town",
+    "Athletic",
+    "Albion",
+    "Wanderers",
+    "Rangers",
+    "Five",
+];
+
+/// A name for the whole team, for whoever has not thought of one.
+pub(crate) fn club(stream: &RandGenerator) -> String {
+    loop {
+        let first = FIRST[stream.gen_range(0, FIRST.len())];
+        let last = LAST[stream.gen_range(0, LAST.len())];
+        let name = format!("{first} {last}");
+        if name.len() <= LONGEST_CLUB {
+            return name;
+        }
+    }
+}
+
+/// Whether a letter can be part of a team's name: anything the typeface has.
+pub(crate) fn fits_club(letter: char) -> bool {
+    letter == ' ' || letter.is_ascii_graphic() || ('\u{c0}'..='\u{17f}').contains(&letter)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seed_always_founds_the_same_club() {
+        let club = |n: usize| {
+            super::club(
+                &crate::seed::Seed::typed("TOPBINS")
+                    .unwrap()
+                    .stream("team", n),
+            )
+        };
+        assert_eq!(club(0), club(0));
+        let mut all: Vec<String> = (0..200).map(club).collect();
+        assert!(all.iter().all(|name| name.chars().all(fits_club)));
+        all.sort();
+        all.dedup();
+        assert!(all.len() > 100, "{}", all.len());
+        assert!(!fits_club('\n') && fits_club('\u{e9}'));
+    }
 
     #[test]
     fn the_name_list_is_large_and_every_name_fits_and_is_unique() {

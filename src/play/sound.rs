@@ -20,10 +20,17 @@ pub(crate) enum Cue {
     Tackle,
     Slide,
     Save,
+    // Keepers with other ideas.
+    Slap,
+    Freeze,
+    Portal,
+    Horn,
     Whoosh,
     Switch,
+    Ping,
     // The referee and the stands.
     Whistle,
+    Count,
     Overtime,
     FullTime,
     Cheer,
@@ -62,8 +69,14 @@ const LIBRARY: &[Entry] = &[
     (Cue::Tackle, 0.65, ogg!("tackle")),
     (Cue::Slide, 0.55, ogg!("slide")),
     (Cue::Save, 0.80, ogg!("save")),
+    (Cue::Slap, 0.80, ogg!("slap")),
+    (Cue::Freeze, 0.70, ogg!("freeze")),
+    (Cue::Portal, 0.65, ogg!("portal")),
+    (Cue::Horn, 0.60, ogg!("horn")),
     (Cue::Whoosh, 0.40, ogg!("whoosh")),
     (Cue::Switch, 0.30, ogg!("tick")),
+    (Cue::Ping, 0.45, ogg!("ping")),
+    (Cue::Count, 0.45, ogg!("count")),
     (Cue::Whistle, 0.50, ogg!("whistle")),
     (Cue::Overtime, 0.50, ogg!("whistle_long")),
     (Cue::FullTime, 0.55, ogg!("full_time")),
@@ -164,6 +177,8 @@ pub(crate) fn excitement(game: &Game) -> f32 {
     match game.phase {
         _ if game.paused => 0.15,
         Phase::GoalCelebration => 0.9,
+        // The crowd stays for the scene after a win.
+        Phase::FullTime if game.party.ending.is_some() && game.winner == Some(Side::Home) => 0.9,
         Phase::Playing => {
             // Builds over the last third of the pitch, on either end.
             let near = (game.ball.pos.x - W * 0.5).abs() / (W * 0.5);

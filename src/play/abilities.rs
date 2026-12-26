@@ -24,7 +24,12 @@ pub(crate) enum Ability {
     Captain,
     CounterPunch,
     TargetMan,
-    Octopus,
+    Cutout,
+    HoneyTrap,
+    Foghorn,
+    TopBins,
+    Finesse,
+    ToePoke,
     // Quality 3
     Knuckleball,
     Phantom,
@@ -39,6 +44,10 @@ pub(crate) enum Ability {
     Magnet,
     HotPotato,
     NineLives,
+    Octopus,
+    Portal,
+    DeepFreeze,
+    Comet,
     // Quality 4
     ChaosBall,
     HallOfMirrors,
@@ -53,6 +62,10 @@ pub(crate) enum Ability {
     BlackHole,
     Inferno,
     CatKing,
+    Kraken,
+    Wormhole,
+    IceAge,
+    Meteor,
 }
 
 pub(crate) struct Evolution {
@@ -77,9 +90,20 @@ pub(crate) fn evolution(ability: Ability) -> Option<Evolution> {
         Magnet => (BlackHole, 5, "pick up 5 loose balls"),
         HotPotato => (Inferno, 8, "complete 8 passes"),
         NineLives => (CatKing, 6, "make 6 saves"),
+        Octopus => (Kraken, 5, "slap away 5 shots with a tentacle"),
+        Portal => (Wormhole, 2, "send 2 shots through the portal"),
+        DeepFreeze => (IceAge, 4, "freeze 4 shots"),
+        Comet => (Meteor, 2, "score 2 from far out"),
         _ => return None,
     };
     Some(Evolution { into, feats, task })
+}
+
+/// What a quality 4 ability used to be.
+pub(crate) fn evolved_from(ability: Ability) -> Option<Ability> {
+    let abilities = upgrades::CARDS.iter().filter_map(|c| c.ability);
+    let mut from = abilities.filter(|a| evolution(*a).is_some_and(|e| e.into == ability));
+    from.next()
 }
 
 impl Player {
@@ -190,6 +214,7 @@ pub(crate) fn update_abilities(game: &mut Game, dt: f32) {
         game.players[i].aura = aura(game, i);
     }
     pull_loose_ball(game, dt);
+    gadgets::update(game, dt);
 }
 
 // How long a team is quicker after winning the ball, with Counter Punch.
@@ -219,7 +244,12 @@ fn aura(game: &Game, i: usize) -> f32 {
 /// shots are left alone.
 fn pull_loose_ball(game: &mut Game, dt: f32) {
     let ball = &game.ball;
-    if ball.carrier.is_some() || ball.is_shot || ball.flight > 0.0 || ball.age < 0.3 {
+    if ball.carrier.is_some()
+        || ball.is_shot
+        || ball.flight > 0.0
+        || ball.age < 0.3
+        || ball.frozen > 0.0
+    {
         return;
     }
     let reach = |p: &Player| p.pos.distance(ball.pos);
@@ -236,6 +266,25 @@ fn pull_loose_ball(game: &mut Game, dt: f32) {
         let pull = nrm(p.pos - ball.pos) * 260.0;
         game.ball.vel += (pull - game.ball.vel) * (4.0 * dt).min(1.0);
     }
+}
+
+/// Bank Shot: off a wall a shot comes back faster, turned toward the goal, and the keeper
+/// has to read it all over again.
+pub(crate) fn bank(game: &mut Game) {
+    let ball = &mut game.ball;
+    let goal = ai::target_goal(ball.last_side);
+    let keeper = game.players[if ball.last_side == Side::Home { 9 } else { 4 }].pos;
+    let corner = if keeper.y > goal.y { -1.0 } else { 1.0 };
+    let to = goal + vec2(0.0, corner * (H * 0.15 - 34.0)) - ball.pos;
+    if ball.vel.dot(to) <= 0.0 {
+        return;
+    }
+    let turn = ball.vel.angle_between(to).clamp(-0.75, 0.75);
+    ball.vel = Vec2::from_angle(turn).rotate(ball.vel) * 1.12;
+    ball.rise = 0.0;
+    ball.age = 0.0;
+    ball.keeper_reacted = false;
+    ball.keeper_checked = false;
 }
 
 /// A keeper with a life left claws the ball off the line instead of conceding.

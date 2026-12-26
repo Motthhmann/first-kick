@@ -59,6 +59,10 @@ impl Pen {
         placed(center, 0.0, vec2(radius, radius), || draw(&pen));
     }
 
+    pub(crate) fn pixels(&self) -> f32 {
+        self.pixels
+    }
+
     fn sides(&self, r: f32) -> usize {
         ((r * self.pixels).sqrt() * 4.5).clamp(10.0, 64.0) as usize
     }

@@ -1,0 +1,254 @@
+# What players shout after goals and matches. One a line, up to 44 letters.
+# {name} becomes the scorer. Add as many as you like under each heading.
+
+[goal]
+That tastes like promotion!
+Siuuuu!
+Goooooal!
+Get in!
+Top bins!
+Absolute scenes!
+Limbs everywhere!
+Tekkers!
+Cooked them!
+Let them cook!
+Ice in the veins!
+What a worldie!
+Is that allowed?
+Send that to the group chat!
+Someone clip that!
+Ballon d'Or when?
+Sign {name} up for life!
+Statue of {name} by Monday!
+Did you see that?
+Mum, I'm on the telly!
+And it's live!
+Football heritage!
+Pure Barclays!
+Straight out of the playground!
+Sunday league could never!
+Put it on the highlight reel!
+Off the training ground!
+We practised that! Honest!
+I meant that, by the way!
+Postage stamp!
+Keeper's still looking for it!
+Get the net checked!
+You can't teach that!
+That's on a poster now!
+Never in doubt!
+Easy work!
+Too easy!
+Next!
+Bang!
+Have that!
+Pick that one out!
+Don't blink!
+Class is permanent!
+Football's coming home!
+Somebody call the fire brigade!
+Aura plus one thousand!
+Certified baller!
+That's why I pay the ticket!
+On a cold rainy night, too!
+I could watch that all day!
+{name}, take a bow!
+{name}, you beauty!
+Oh, {name}! What have you done?
+Remember the name: {name}!
+Give {name} the keys to the city!
+{name} is not from this planet!
+Who gave {name} the right?
+Clinical!
+Cold! So cold!
+Rocket!
+Hit it like it owed them money!
+Boots on fire!
+The gaffer lost a shoe!
+Knee slide! Mind the grass!
+Shirt's staying on! Probably!
+Run to the corner flag!
+Everybody on {name}!
+Pile on!
+Do the dance!
+Best day of my life!
+Till I die!
+Vamos!
+Forza!
+Allez!
+Golazo!
+Que golazo!
+Tor! Tor! Tor!
+Gol de {name}!
+
+[chant]
+Ole, ole ole ole!
+Allez, allez, allez!
+Who are ya? Who are ya?
+You're not singing any more!
+We're going up, we're going up!
+There's only one {name}!
+Ohhhh, {name}!
+{name}'s on fire!
+Your defence is terrified!
+Is this a library?
+Shall we sing a song for you?
+Can we play you every week?
+We're on our way!
+We shall not be moved!
+Championes! Championes!
+Stand up if you love {name}!
+Super, super {name}!
+{name}, {name}, give us a wave!
+{name} scores when they want!
+We love you, we do!
+Ohhh, {name}, we love you!
+Bounce, if you love the team!
+Until I'm hoarse! Until I'm hoarse!
+Home and away! Home and away!
+No one likes us, we don't care!
+Sing when we're winning!
+Sing when we're losing!
+One more! One more!
+La la la la la, {name}!
+Dale, dale, dale!
+Hey! Hey! Hey!
+Everywhere we go!
+Come on, you five!
+Five of us! Only five of us!
+Clap clap. Clap clap clap!
+Scarves up!
+Louder at the back!
+Turn the drums up!
+Don't take me home!
+Please don't take me home!
+We'll never play you again!
+It's happened again!
+Feed {name} and they will score!
+We're all off to the final!
+
+[concede]
+It's the hope that kills you.
+We go again.
+Heads up. Heads up!
+Unlucky.
+Not like this.
+Where was the marking?
+Who's got the back post?
+I thought you had them!
+I thought it was going wide.
+Offside! Ref! Offside!
+Check the VAR!
+There is no VAR.
+Against the run of play!
+Same old story.
+Typical us.
+We've bottled it.
+Agent {name} strikes.
+{name} again. Of course.
+Who left {name} alone?
+Nobody told me about {name}.
+Can we start over?
+That one's on me.
+That one's on you.
+My nan would've saved that.
+Schoolboy defending.
+Shocking. Just shocking.
+Aura minus one thousand.
+I'm going to be sick.
+It was a lovely day until now.
+Turn the telly off.
+Don't look at the group chat.
+Do not post that.
+I had a pie in my hand.
+It's only a game. It's only a game.
+We were the better side!
+Deserved that, didn't we.
+A game of two halves. Both bad.
+The wall was more of a suggestion.
+Did it at least look good?
+At least it was a nice goal.
+Somebody hold me.
+Pick it out of the net.
+Quick, get the ball back!
+Plenty of time. Right?
+Told you to park the bus.
+Who parked the bus over there?
+I had something in my eye.
+The sun was in my eyes.
+It's raining. It's always raining.
+Tactics out of the window.
+Football heritage, that.
+Gone. All gone.
+Pain.
+Nope.
+Why always us?
+Bring back the offside rule.
+We forgot they had {name}.
+That's going on a compilation.
+Delete the clip!
+So that's what a goal looks like.
+
+[win]
+That tastes like promotion!
+Three points! In the bag!
+We're going up!
+Up the league, up the league!
+Championes!
+Never in doubt!
+Get the bus out!
+Drinks are on the gaffer!
+Nobody's sleeping tonight!
+Get the kettle on!
+Tell your nan!
+I'm keeping this shirt!
+Can we play you every week?
+Football's coming home!
+Same time next week?
+Fergie time!
+Smash and grab!
+That's how you do it!
+On to the next one!
+Who's next?
+What a team!
+I love these lot!
+Sing it! Sing it!
+We're not going home!
+Bring on the big boys!
+Frame the ball!
+Group photo! Group photo!
+Remember this one!
+Clean sheets are overrated!
+Job done!
+
+[loss]
+It's the hope that kills you.
+We'll always have the first half.
+Long way home, this.
+Nobody say anything on the bus.
+Nobody touch the radio.
+There's always next season.
+There's always next run.
+The better team lost. Maybe.
+We were robbed.
+We were not robbed.
+I left it all out there. All of it.
+I'm hanging up my boots.
+Who's got the bus fare?
+Can't look at my phone.
+Don't cry. Don't cry.
+I'm not crying. It's the rain.
+It's a results business.
+They wanted it more.
+One of those days.
+One of those years.
+So close.
+I need a minute.
+Leave the lights off.
+Relegated in spirit.
+Football is a cruel game.
+Back to the drawing board.
+Tell my nan I tried.
+We go again.
+Same again next week, then.
+Sold the dream, brought the pain.

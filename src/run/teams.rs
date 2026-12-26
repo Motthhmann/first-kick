@@ -6,7 +6,8 @@ use crate::seed::Seed;
 use crate::*;
 use Ability as A;
 use PlayerRole::{
-    Anchor, Enforcer, Engine, Playmaker, Poacher, Sniper, Striker, Sweeper, Trickster, Winger,
+    Acrobat, Anchor, Enforcer, Engine, Keeper, Playmaker, Poacher, Rover, Sniper, Striker, Sweeper,
+    Trickster, Wall, Winger,
 };
 use UpgradeStat as S;
 
@@ -27,7 +28,7 @@ pub(crate) struct Team {
     pub(crate) threat: f32,
     /// Front, left, right, back and the keeper.
     names: [&'static str; 5],
-    roles: [PlayerRole; 4],
+    roles: [PlayerRole; 5],
     star: Option<Star>,
     // Added to everyone's stats.
     lean: &'static [(UpgradeStat, f32)],
@@ -55,7 +56,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 1.0,
         names: ["Baz", "Terry", "Nobby", "Big Kev", "Clive"],
-        roles: [Poacher, Enforcer, Playmaker, Anchor],
+        roles: [Poacher, Enforcer, Playmaker, Anchor, Wall],
         star: None,
         lean: &[(S::Tackle, 0.4), (S::Physique, 0.6), (S::Speed, -0.8)],
         abilities: [
@@ -80,7 +81,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         habits: ["Dribble at you", "Leave decoys behind", "Easy to outmuscle"],
         threat: 2.0,
         names: ["Raven", "Dorian", "Vesper", "Lenore", "Grim"],
-        roles: [Trickster, Winger, Trickster, Playmaker],
+        roles: [Trickster, Winger, Trickster, Playmaker, Acrobat],
         star: None,
         lean: &[(S::Dribble, 0.3), (S::Speed, -0.5), (S::Physique, -1.0)],
         abilities: [
@@ -105,7 +106,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         habits: ["Run straight through you", "Win most duels", "Poor passers"],
         threat: 2.4,
         names: ["Brock", "Chad", "Duke", "Tank", "Moose"],
-        roles: [Striker, Enforcer, Enforcer, Anchor],
+        roles: [Striker, Enforcer, Enforcer, Anchor, Wall],
         star: None,
         lean: &[
             (S::Physique, 1.2),
@@ -139,14 +140,16 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 3.0,
         names: ["Nigel", "Priya", "Colin", "Janet", "Howard"],
-        roles: [Sniper, Playmaker, Playmaker, Sweeper],
+        roles: [Sniper, Playmaker, Engine, Sweeper, Keeper],
         star: None,
         lean: &[
             (S::Pass, 1.0),
             (S::Vision, 0.8),
-            (S::Shot, 1.0),
-            (S::Speed, 0.6),
-            (S::Tackle, 1.2),
+            (S::Shot, 2.2),
+            (S::Composure, 1.5),
+            (S::Speed, 2.4),
+            (S::Tackle, 2.4),
+            (S::Iq, 1.0),
             (S::Physique, -0.4),
         ],
         abilities: [
@@ -161,7 +164,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         formation: 0,
         skill: (0.18, 0.18),
-        system: |w| w.pass_threshold = 0.60,
+        system: |w| w.pass_threshold = 0.50,
         color: Color::from_hex(0xa9bddb),
         bare_arms: false,
     },
@@ -175,7 +178,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 2.8,
         names: ["Ziggy", "Velvet", "Boogie", "Hustle", "Mirrorball"],
-        roles: [Trickster, Engine, Winger, Engine],
+        roles: [Trickster, Engine, Winger, Engine, Rover],
         star: None,
         lean: &[
             (S::Dribble, 0.4),
@@ -215,7 +218,7 @@ pub(crate) const TEAMS: [Team; 16] = [
             "Sir Nets",
             "The Queen",
         ],
-        roles: [Striker, Playmaker, Winger, Anchor],
+        roles: [Striker, Playmaker, Winger, Anchor, Keeper],
         star: None,
         lean: &[(S::Shot, 0.5), (S::Composure, 0.5), (S::Tackle, 0.2)],
         abilities: [
@@ -244,7 +247,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 4.2,
         names: ["Maximilian", "Jeeves", "Alfred", "Hudson", "Bates"],
-        roles: [Striker, Playmaker, Playmaker, Playmaker],
+        roles: [Striker, Playmaker, Playmaker, Playmaker, Keeper],
         star: Some(Star {
             place: 0,
             lean: &[
@@ -287,7 +290,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         threat: 3.8,
         names: ["Swifty", "Knuckles", "Fingers", "The Fence", "Lookout"],
         // Two quick ones up, two hard ones at the back: see the Box formation.
-        roles: [Winger, Anchor, Winger, Sweeper],
+        roles: [Winger, Anchor, Winger, Sweeper, Keeper],
         star: None,
         lean: &[(S::Speed, 0.1), (S::Pass, 0.2)],
         abilities: [
@@ -319,11 +322,11 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 1.8,
         names: ["Doris", "Reg", "Maureen", "Stan", "Inspector"],
-        roles: [Poacher, Anchor, Anchor, Sweeper],
+        roles: [Poacher, Anchor, Anchor, Sweeper, Wall],
         star: None,
         lean: &[(S::Tackle, 0.6), (S::Speed, -0.4), (S::Dribble, -0.4)],
         abilities: [
-            (4, A::Octopus),
+            (4, A::Cutout),
             (3, A::Interceptor),
             (1, A::Cactus),
             (2, A::Reckless),
@@ -351,14 +354,15 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 2.2,
         names: ["Wingnut", "Biggles", "Amelia", "Otto", "Tower"],
-        roles: [Striker, Winger, Sniper, Playmaker],
+        roles: [Striker, Winger, Sniper, Playmaker, Rover],
         star: None,
         lean: &[
             (S::Pass, 0.8),
             (S::Dribble, -0.6),
             (S::Vision, 0.6),
-            (S::Tackle, 0.6),
-            (S::Shot, 0.5),
+            (S::Speed, 0.4),
+            (S::Tackle, 1.0),
+            (S::Shot, 1.0),
         ],
         abilities: [
             (3, A::Airmail),
@@ -389,7 +393,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 3.0,
         names: ["Cactus Jo", "Quickdraw", "Dusty", "Doc", "Sheriff"],
-        roles: [Sniper, Sniper, Sniper, Sweeper],
+        roles: [Sniper, Sniper, Sniper, Sweeper, Keeper],
         star: None,
         lean: &[
             (S::Shot, 1.2),
@@ -424,7 +428,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 3.6,
         names: ["Scurvy", "Bones", "Salty", "Barnacle", "Kraken"],
-        roles: [Engine, Engine, Enforcer, Engine],
+        roles: [Engine, Engine, Enforcer, Engine, Acrobat],
         star: None,
         lean: &[(S::Tackle, 0.4), (S::Stamina, 0.5), (S::Shot, 0.8)],
         abilities: [
@@ -456,7 +460,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 1.8,
         names: ["Bonkers", "Giggles", "Wobble", "Honk", "Custard"],
-        roles: [Trickster, Trickster, Poacher, Trickster],
+        roles: [Trickster, Trickster, Poacher, Trickster, Acrobat],
         star: None,
         lean: &[(S::Tackle, -0.6), (S::Iq, -1.0)],
         abilities: [
@@ -488,7 +492,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 4.2,
         names: ["Unit 9", "Unit 10", "Unit 7", "Unit 4", "Firewall"],
-        roles: [Sniper, Playmaker, Engine, Sweeper],
+        roles: [Sniper, Playmaker, Engine, Sweeper, Keeper],
         star: None,
         lean: &[
             (S::Pass, 1.0),
@@ -501,7 +505,7 @@ pub(crate) const TEAMS: [Team; 16] = [
             (0, A::RoboLeg),
             (1, A::GiveAndGo),
             (3, A::Magnet),
-            (4, A::Octopus),
+            (4, A::DeepFreeze),
             (2, A::HotPotato),
             (0, A::Railgun),
             (0, A::Inferno),
@@ -522,7 +526,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 4.0,
         names: ["Vlad", "Carmilla", "Orlok", "Igor", "The Count"],
-        roles: [Striker, Trickster, Winger, Enforcer],
+        roles: [Striker, Trickster, Winger, Enforcer, Acrobat],
         star: None,
         lean: &[(S::Speed, 0.3), (S::Tackle, 0.4), (S::Physique, 0.3)],
         abilities: [
@@ -551,7 +555,7 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 4.7,
         names: ["Zorp", "Blip", "Glorb", "Vex", "Mothership"],
-        roles: [Trickster, Sniper, Playmaker, Sweeper],
+        roles: [Trickster, Sniper, Playmaker, Sweeper, Rover],
         star: None,
         lean: &[(S::Vision, 0.8), (S::Iq, 1.0), (S::Shot, 0.3)],
         abilities: [
@@ -560,7 +564,7 @@ pub(crate) const TEAMS: [Team; 16] = [
             (2, A::OnAString),
             (1, A::LongShot),
             (3, A::BlackHole),
-            (4, A::Octopus),
+            (4, A::Portal),
             (0, A::Archangel),
             (2, A::Magnet),
         ],
@@ -633,14 +637,16 @@ pub(crate) fn line_up(game: &mut Game) {
     // From 0 in the first match to 1 in the last.
     let late = (game.stage - 1) as f32 / (RUN_LENGTH - 1) as f32;
     for (place, name) in team.names.iter().enumerate() {
-        let role = *team.roles.get(place).unwrap_or(&PlayerRole::Keeper);
-        let earlier = team.roles[..place.min(4)].iter().filter(|r| **r == role);
+        let role = team.roles[place];
+        let earlier = team.roles[..place].iter().filter(|r| **r == role);
         let mut p = squad::recruit(name, role, earlier.count(), Side::Away);
         let star = team.star.as_ref().filter(|s| s.place == place);
         p.kit = star.map_or(game.fixtures[game.stage - 1] + 1, |s| s.kit);
         // Below your own five in the first match, then better every match. The steps
         // are largest early on, when your upgrades count most.
-        let level = 1.45 * late.powf(0.75) - if p.keeper { 0.45 } else { 0.55 };
+        let first = 0.25 * (1.0 - late).powi(6);
+        let level =
+            1.85 * late.powf(0.8) + 0.4 * late.powi(4) - first - if p.keeper { 0.55 } else { 0.8 };
         let own = star.map_or(&[][..], |s| s.lean);
         for stat in used_stats(p.keeper) {
             let leans = team.lean.iter().chain(own).filter(|(s, _)| s == stat);

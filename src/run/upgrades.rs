@@ -79,18 +79,40 @@ pub(crate) const CARDS: &[Upgrade] = &[
     // ---- Quality 1, outfield
     stats(
         "Driven Finish",
-        "+1 Shot. Harder shots that home in on goal more.",
+        "+1 Shot. Much harder shots that home in on goal more.",
         false,
         S::Shot,
         l::RED_BOOTS,
         |p| {
             add(&mut p.stats.shot, 1.0);
-            p.shot_power += 0.20;
+            p.shot_power += 0.35;
+        },
+    ),
+    stats(
+        "Thunder Thighs",
+        "+1 Physique. By far the hardest shots of any quality 1 card.",
+        false,
+        S::Physique,
+        l::THUNDER_THIGHS,
+        |p| {
+            add(&mut p.stats.physique, 1.0);
+            p.shot_power += 0.60;
+        },
+    ),
+    stats(
+        "Laser Sight",
+        "+0.5 Composure. Shots stray a third less.",
+        false,
+        S::Composure,
+        l::LASER_SIGHT,
+        |p| {
+            add(&mut p.stats.composure, 0.5);
+            p.steady *= 0.67;
         },
     ),
     stats(
         "Bending Finish",
-        "+1 Shot. Unlocks curled shots: drag sideways while you aim.",
+        "+1 Shot. Unlocks curled shots, which stray less: drag sideways while you aim.",
         false,
         S::Shot,
         l::CURLED_BOOTS,
@@ -177,7 +199,7 @@ pub(crate) const CARDS: &[Upgrade] = &[
     ),
     stats(
         "Ice in Veins",
-        "+2 Composure. Cleaner, harder shots.",
+        "+2 Composure. A defender in your face hardly spoils your aim.",
         false,
         S::Composure,
         l::SHADES,
@@ -330,18 +352,63 @@ pub(crate) const CARDS: &[Upgrade] = &[
         l::BASEBALL_GLOVE,
         |p| add(&mut p.stats.pass, 2.0),
     ),
+    stats(
+        "Oven Mitts",
+        "+1 Hands and +1 Stamina. Nothing is too hot to hold.",
+        true,
+        S::Hands,
+        l::OVEN_MITTS,
+        |p| {
+            add(&mut p.stats.hands, 1.0);
+            add(&mut p.stats.stamina, 1.0);
+        },
+    ),
+    stats(
+        "Grasshopper",
+        "+1 Dive and +1 Agility.",
+        true,
+        S::Dive,
+        l::GRASSHOPPER,
+        |p| {
+            add(&mut p.stats.dive, 1.0);
+            add(&mut p.stats.agility, 1.0);
+        },
+    ),
+    stats(
+        "Periscope",
+        "+1 Reaction and +1 Vision.",
+        true,
+        S::Vision,
+        l::PERISCOPE,
+        |p| {
+            add(&mut p.stats.reaction, 1.0);
+            add(&mut p.stats.vision, 1.0);
+        },
+    ),
+    stats(
+        "Traffic Cone",
+        "+1 Height and +1 IQ. Everybody goes around you.",
+        true,
+        S::Height,
+        l::TRAFFIC_CONE,
+        |p| {
+            add(&mut p.stats.height, 1.0);
+            add(&mut p.stats.iq, 1.0);
+        },
+    ),
     // ---- Quality 2
     Upgrade {
         quality: 2,
         drawback: "-3 Physique.",
         ..stats(
             "Glass Cannon",
-            "+4 Shot.",
+            "+4 Shot, and more power on top.",
             false,
             S::Shot,
             l::GLASS_CANNONS,
             |p| {
                 add(&mut p.stats.shot, 4.0);
+                p.shot_power += 0.40;
                 add(&mut p.stats.physique, -3.0);
             },
         )
@@ -390,7 +457,7 @@ pub(crate) const CARDS: &[Upgrade] = &[
     ability(
         2,
         "Bank Shot",
-        "Your kicks keep all their speed when they bounce off a wall.",
+        "Aim at a wall to shoot off it. The ball comes back faster and turns toward the goal.",
         "",
         false,
         S::Shot,
@@ -420,7 +487,7 @@ pub(crate) const CARDS: &[Upgrade] = &[
     ability(
         2,
         "First Time",
-        "Shoot right after receiving the ball for 25% more power.",
+        "Shots and headers are 25% harder right after you receive the ball.",
         "",
         false,
         S::Composure,
@@ -513,7 +580,7 @@ pub(crate) const CARDS: &[Upgrade] = &[
     ability(
         2,
         "Long Shot",
-        "Shots from far out fly 20% faster.",
+        "Shots from far out fly 20% faster and stray a third less.",
         "",
         false,
         S::Shot,
@@ -530,6 +597,53 @@ pub(crate) const CARDS: &[Upgrade] = &[
         A::FoxInTheBox,
         l::FOX_EARS,
     ),
+    ability(
+        2,
+        "Top Bins",
+        "High shots never go over the bar, always go in near the top of the goal and lose no speed.",
+        "",
+        false,
+        S::Shot,
+        A::TopBins,
+        l::WHEELIE_BIN,
+    ),
+    Upgrade {
+        apply: |p| p.shot_curve += 30.0,
+        ..ability(
+            2,
+            "Fine Art",
+            "Unlocks big curls. A curled shot hardly strays at all.",
+            "",
+            false,
+            S::Shot,
+            A::Finesse,
+            l::BERET,
+        )
+    },
+    ability(
+        2,
+        "Toe Poke",
+        "Shots charge twice as fast.",
+        "",
+        false,
+        S::Composure,
+        A::ToePoke,
+        l::BIG_TOE,
+    ),
+    Upgrade {
+        quality: 2,
+        ..stats(
+            "Battering Ram",
+            "+1.5 Physique. Wins headers from further away and heads the ball a third harder.",
+            false,
+            S::Physique,
+            l::RAM_HORNS,
+            |p| {
+                add(&mut p.stats.physique, 1.5);
+                p.spring += 1.0;
+            },
+        )
+    },
     ability(
         2,
         "Jet Slide",
@@ -592,19 +706,42 @@ pub(crate) const CARDS: &[Upgrade] = &[
     ),
     ability(
         2,
-        "Octopus",
-        "Arms reach 40% further.",
-        "",
+        "Cardboard Twin",
+        "A cardboard copy of you stands in the goal and stops one shot.",
+        "Once hit, it stays down until the next kick-off.",
         true,
         S::Height,
-        A::Octopus,
-        l::TENTACLES,
+        A::Cutout,
+        l::CARDBOARD_BOX,
+    ),
+    Upgrade {
+        apply: |p| add(&mut p.stats.agility, -1.0),
+        ..ability(
+            2,
+            "Honey Trap",
+            "Your box is covered in honey. Shots slow down as they come through it.",
+            "-1 Agility. It is your box too.",
+            true,
+            S::Dive,
+            A::HoneyTrap,
+            l::HONEY_POT,
+        )
+    },
+    ability(
+        2,
+        "Foghorn",
+        "Blasts everyone who shoots from your half, so they aim worse.",
+        "",
+        true,
+        S::Vision,
+        A::Foghorn,
+        l::FOGHORN,
     ),
     // ---- Quality 3
     ability(
         3,
         "Knuckleball",
-        "Full-power shots swing side to side but land where you aim. Keepers misread them and cannot hold them.",
+        "Full-power shots wobble all over the place on their way. Keepers misread them and cannot hold them.",
         "Full-power shots cannot be curled.",
         false,
         S::Shot,
@@ -667,12 +804,14 @@ pub(crate) const CARDS: &[Upgrade] = &[
             p.stats.speed = p.stats.speed.max(6.0);
             p.stats.dribble = p.stats.dribble.max(5.0);
             p.stats.physique = p.stats.physique.max(5.0);
-            p.stats.shot = p.stats.shot.max(5.0);
+            p.stats.pass = p.stats.pass.max(8.0);
+            p.stats.vision = p.stats.vision.max(8.0);
+            p.pass_curve += 15.0;
         },
         ..ability(
             3,
             "Rush Keeper",
-            "Your keeper joins the attack as an extra player.",
+            "Joins the midfield as a playmaker, and you can play as them. Bends passes and lifts them, but never shoots.",
             "Leaves the goal empty.",
             true,
             S::Agility,
@@ -752,7 +891,60 @@ pub(crate) const CARDS: &[Upgrade] = &[
             l::CAT_EARS,
         )
     },
+    Upgrade {
+        apply: |p| p.gear.tentacles = gadgets::TENTACLES,
+        ..ability(
+            3,
+            "Octopus",
+            "Six tentacles. When a shot is going past you, one shoots out and slaps it away.",
+            "Every save costs a tentacle until the next match.",
+            true,
+            S::Height,
+            A::Octopus,
+            l::OCTOPUS,
+        )
+    },
+    ability(
+        3,
+        "Portal",
+        "A portal glides along your goal line. What goes in comes out on the halfway line.",
+        "Shooters can see it too.",
+        true,
+        S::Pass,
+        A::Portal,
+        l::PORTAL_FRAME,
+    ),
+    ability(
+        3,
+        "Deep Freeze",
+        "A shot that is about to beat you freezes in mid-air, and only you can pick it up.",
+        "Takes 25 seconds to get cold again.",
+        true,
+        S::Agility,
+        A::DeepFreeze,
+        l::ICE_CROWN,
+    ),
+    ability(
+        3,
+        "Comet",
+        "Full-power shots from far out get faster and faster as they fly. Nobody can hold them.",
+        "They cannot be curled.",
+        false,
+        S::Shot,
+        A::Comet,
+        l::COMET,
+    ),
     // ---- Quality 4
+    ability(
+        4,
+        "Meteor",
+        "Even a keeper who stops your comet is knocked flat by it.",
+        "",
+        false,
+        S::Shot,
+        A::Meteor,
+        l::METEOR,
+    ),
     ability(
         4,
         "Chaos Ball",
@@ -813,16 +1005,25 @@ pub(crate) const CARDS: &[Upgrade] = &[
         A::Avalanche,
         l::MOUNTAIN,
     ),
-    ability(
-        4,
-        "Total Football",
-        "Your rushing keeper also shoots, from long range.",
-        "",
-        true,
-        S::Agility,
-        A::TotalFootball,
-        l::GOLDEN_CAPE,
-    ),
+    Upgrade {
+        apply: |p| {
+            p.stats.speed = p.stats.speed.max(7.0);
+            p.stats.dribble = p.stats.dribble.max(8.0);
+            p.stats.composure = p.stats.composure.max(7.0);
+            p.stats.shot = p.stats.shot.max(7.0);
+            p.trickery = p.trickery.max(0.5);
+        },
+        ..ability(
+            4,
+            "Total Football",
+            "Now they dribble past people, run into the box and finish what falls to them there.",
+            "",
+            true,
+            S::Agility,
+            A::TotalFootball,
+            l::GOLDEN_CAPE,
+        )
+    },
     ability(
         4,
         "Railgun",
@@ -882,6 +1083,36 @@ pub(crate) const CARDS: &[Upgrade] = &[
         S::Reaction,
         A::CatKing,
         l::CAT_CROWN,
+    ),
+    ability(
+        4,
+        "Kraken",
+        "Tentacles grow back during the match, reach further and throw the ball to your striker.",
+        "",
+        true,
+        S::Height,
+        A::Kraken,
+        l::KRAKEN,
+    ),
+    ability(
+        4,
+        "Wormhole",
+        "Shots that go into your portal come out in front of their goal, still flying.",
+        "",
+        true,
+        S::Pass,
+        A::Wormhole,
+        l::WORMHOLE,
+    ),
+    ability(
+        4,
+        "Ice Age",
+        "Freezing a shot also freezes every opponent near your goal.",
+        "",
+        true,
+        S::Agility,
+        A::IceAge,
+        l::MAMMOTH,
     ),
 ];
 
@@ -976,6 +1207,7 @@ pub(crate) fn next_match(game: &mut Game) {
     game.stats = Default::default();
     game.last_goal = None;
     for p in &mut game.players {
+        gadgets::fill(p);
         p.snowball = 0.0;
         p.blood = 0.0;
         p.record = Default::default();

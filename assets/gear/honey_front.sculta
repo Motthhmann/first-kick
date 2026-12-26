@@ -1,0 +1,6 @@
+pot = revolve([(0,0.62),(0.62,0.62),(0.86,0.84),(0.90,1.08),(0.78,1.34),(0.62,1.42),(0,1.42)], segs=56) | mat("pot", color=(0.80,0.45,0.18), roughness=0.35)
+rim = torus(0.66,0.10, segs=52) | move(0,0,1.44) | mat("rim", color=(0.90,0.55,0.24), roughness=0.35)
+top = sphere(0.62, segs=40) | scale(1,1,0.30) | move(0,0,1.48) | mat("honey", color=(0.99,0.72,0.12), roughness=0.08)
+drips = [sphere(0.15, segs=30) | scale(1,0.8,h) | move(x,y,1.40-0.12*h) for (x,y,h) in [(-0.52,-0.52,2.2),(-0.20,-0.72,3.4),(0.16,-0.74,2.0),(0.48,-0.58,3.0),(-0.74,-0.20,1.6),(0.74,-0.20,1.8)]] | mat("drip", color=(0.99,0.70,0.10), roughness=0.08)
+label = box(0.72,0.10,0.26) | bevel(all,0.04,2) | move(0,-0.86,0.80) | mat("label", color=(0.98,0.93,0.80), roughness=0.9)
+stick = tube([(0.10,0,1.40),(0.52,-0.05,1.88)], r=0.06) | mat("stick", color=(0.60,0.40,0.20), roughness=0.8)

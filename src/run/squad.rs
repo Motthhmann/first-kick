@@ -24,6 +24,10 @@ pub(crate) struct Archetype {
     pub(crate) stats: Stats,
 }
 
+/// What the ten stats of every archetype add up to. They only differ in where it goes, so
+/// whoever is brilliant at one thing pays for it somewhere else.
+pub(crate) const BASE_TOTAL: f32 = 45.0;
+
 pub(crate) const ARCHETYPES: [Archetype; 10] = [
     Archetype {
         role: PlayerRole::Striker,
@@ -35,13 +39,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [9, 19, 29, 39],
         eager: 0.2,
         size: 1.03,
-        stats: Stats {
-            shot: 7.,
-            dribble: 6.,
-            pass: 4.,
-            speed: 6.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([8., 5., 5., 6., 4., 3., 3., 4., 2., 5.]),
     },
     Archetype {
         role: PlayerRole::Poacher,
@@ -53,14 +51,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [14, 22, 32, 42],
         eager: 0.42,
         size: 0.95,
-        stats: Stats {
-            shot: 6.5,
-            composure: 9.,
-            speed: 6.,
-            pass: 4.,
-            tackle: 3.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([8., 9., 4., 6., 3., 2., 3., 6., 1., 3.]),
     },
     Archetype {
         role: PlayerRole::Sniper,
@@ -72,14 +63,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [23, 33, 43, 53],
         eager: -0.05,
         size: 0.99,
-        stats: Stats {
-            shot: 8.,
-            composure: 6.,
-            vision: 6.,
-            speed: 4.,
-            dribble: 4.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([9., 7., 3., 3., 4., 5., 7., 4., 1., 2.]),
     },
     Archetype {
         role: PlayerRole::Playmaker,
@@ -91,15 +75,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [10, 8, 20, 18],
         eager: -0.1,
         size: 0.98,
-        stats: Stats {
-            shot: 4.,
-            dribble: 6.,
-            pass: 7.,
-            speed: 6.,
-            vision: 7.,
-            iq: 7.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([3., 5., 5., 4., 4., 8., 8., 5., 1., 2.]),
     },
     Archetype {
         role: PlayerRole::Winger,
@@ -111,13 +87,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [7, 11, 17, 27],
         eager: 0.1,
         size: 0.92,
-        stats: Stats {
-            dribble: 7.,
-            speed: 8.,
-            stamina: 7.,
-            vision: 6.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([4., 4., 7., 8., 6., 4., 4., 3., 2., 3.]),
     },
     Archetype {
         role: PlayerRole::Trickster,
@@ -129,14 +99,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [77, 47, 57, 67],
         eager: 0.1,
         size: 0.90,
-        stats: Stats {
-            dribble: 9.,
-            speed: 6.,
-            composure: 6.,
-            physique: 3.,
-            tackle: 4.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([4., 6., 9., 6., 5., 3., 4., 3., 2., 3.]),
     },
     Archetype {
         role: PlayerRole::Engine,
@@ -148,33 +111,19 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [16, 26, 36, 46],
         eager: 0.0,
         size: 1.0,
-        stats: Stats {
-            stamina: 9.,
-            speed: 6.5,
-            tackle: 6.,
-            iq: 6.,
-            shot: 4.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([4., 4., 4., 6., 8., 4., 3., 4., 4., 4.]),
     },
     Archetype {
         role: PlayerRole::Enforcer,
         name: "Enforcer",
         detail: "Built like a wardrobe. Turns like one too.",
-        trait_text: "Longer pressure bar",
-        start: |p| p.retention += 0.12,
+        trait_text: "Hits the ball like a cannon, in roughly the right direction",
+        start: |p| p.shot_power += 0.45,
         favours: &[S::Physique, S::Tackle],
         numbers: [2, 15, 25, 35],
         eager: 0.0,
         size: 1.14,
-        stats: Stats {
-            physique: 9.,
-            tackle: 7.,
-            shot: 6.,
-            speed: 4.,
-            dribble: 4.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([3., 4., 2., 3., 5., 3., 2., 5., 9., 9.]),
     },
     Archetype {
         role: PlayerRole::Anchor,
@@ -186,15 +135,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [4, 5, 6, 3],
         eager: 0.0,
         size: 1.08,
-        stats: Stats {
-            shot: 3.,
-            dribble: 4.,
-            tackle: 7.,
-            physique: 7.,
-            stamina: 7.,
-            iq: 7.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([2., 4., 3., 4., 6., 4., 4., 5., 7., 6.]),
     },
     Archetype {
         role: PlayerRole::Sweeper,
@@ -206,44 +147,86 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         numbers: [24, 34, 44, 54],
         eager: -0.05,
         size: 1.02,
-        stats: Stats {
-            shot: 3.,
-            tackle: 6.5,
-            pass: 6.5,
-            vision: 7.,
-            iq: 8.,
-            ..Stats::field()
-        },
+        stats: Stats::spread([3., 5., 4., 4., 4., 5., 5., 5., 6., 4.]),
     },
 ];
 
-const KEEPER: Archetype = Archetype {
-    role: PlayerRole::Keeper,
-    name: "Keeper",
-    detail: "The only one allowed to use their hands.",
-    trait_text: "",
-    start: |_| {},
-    favours: &[],
-    numbers: [1, 12, 13, 21],
-    eager: 0.0,
-    size: 1.06,
-    stats: Stats {
-        dive: 6.,
-        hands: 7.,
-        height: 7.,
-        agility: 6.,
-        stamina: 7.,
-        vision: 6.,
-        iq: 6.,
-        reaction: 6.,
-        ..Stats::keeper()
+/// The same for the nine stats a keeper makes use of.
+pub(crate) const KEEPER_TOTAL: f32 = 56.0;
+
+pub(crate) const KEEPERS: [Archetype; 4] = [
+    Archetype {
+        role: PlayerRole::Keeper,
+        name: "Keeper",
+        detail: "A bit of everything, and no weak spot to aim at.",
+        trait_text: "Gets to loose balls in the box sooner",
+        start: |p| p.control += 4.0,
+        favours: &[],
+        numbers: [1, 12, 13, 21],
+        eager: 0.0,
+        size: 1.06,
+        stats: Stats::goal([6., 7., 7., 6., 6., 7., 5., 6., 6.]),
     },
-};
+    Archetype {
+        role: PlayerRole::Wall,
+        name: "Wall",
+        detail: "Fills most of the goal. Please aim for the rest.",
+        trait_text: "Holds shots that others push away",
+        start: |p| p.grip += 0.18,
+        favours: &[S::Hands, S::Height],
+        numbers: [31, 41, 51, 61],
+        eager: 0.0,
+        size: 1.24,
+        stats: Stats::goal([5., 9., 9., 3., 5., 6., 6., 6., 7.]),
+    },
+    Archetype {
+        role: PlayerRole::Acrobat,
+        name: "Acrobat",
+        detail: "Gets a hand to everything. Then drops it.",
+        trait_text: "Back on their feet faster after a dive",
+        start: |p| p.recovery += 0.45,
+        favours: &[S::Dive, S::Agility, S::Reaction],
+        numbers: [71, 81, 91, 99],
+        eager: 0.0,
+        size: 0.94,
+        stats: Stats::goal([9., 4., 5., 9., 8., 7., 4., 5., 5.]),
+    },
+    Archetype {
+        role: PlayerRole::Rover,
+        name: "Rover",
+        detail: "Thinks of the box as more of a suggestion.",
+        trait_text: "Stands higher and sweeps up outside the box",
+        start: |p| p.retention += 0.30,
+        favours: &[S::Pass, S::Vision, S::Agility],
+        numbers: [22, 32, 42, 52],
+        eager: 0.0,
+        size: 1.0,
+        stats: Stats::goal([5., 5., 5., 7., 6., 7., 8., 7., 6.]),
+    },
+];
+
+impl Archetype {
+    /// How lopsided their stats are, in a word.
+    pub(crate) fn build(&self) -> &'static str {
+        let stats = if self.role.is_keeper() {
+            self.stats.goal_list().to_vec()
+        } else {
+            self.stats.field_list().to_vec()
+        };
+        let average = stats.iter().sum::<f32>() / stats.len() as f32;
+        match stats.iter().map(|v| (v - average).powi(2)).sum::<f32>() {
+            s if s < 22.0 => "Balanced",
+            s if s < 45.0 => "Specialist",
+            _ => "All in",
+        }
+    }
+}
 
 pub(crate) fn archetype(role: PlayerRole) -> &'static Archetype {
     static ALL: [Archetype; 10] = ARCHETYPES;
-    static GOAL: Archetype = KEEPER;
-    ALL.iter().find(|a| a.role == role).unwrap_or(&GOAL)
+    static GOAL: [Archetype; 4] = KEEPERS;
+    let known = ALL.iter().chain(&GOAL).find(|a| a.role == role);
+    known.unwrap_or(&GOAL[0])
 }
 
 /// Places in the squad. A player's index, modulo five, is where they play.
@@ -311,6 +294,8 @@ pub(crate) struct Member {
 /// What the squad screen edits and the next run starts from.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Loadout {
+    /// What the player calls their team. While it is empty the seed names it.
+    pub(crate) team: String,
     pub(crate) formation: usize,
     /// Front, left, right, back and the keeper.
     pub(crate) squad: [Member; 5],
@@ -327,6 +312,7 @@ impl Default for Loadout {
         ];
         let names = ["Ash", "Bea", "Cole", "Dex", "Gus"];
         Self {
+            team: String::new(),
             formation: 0,
             squad: std::array::from_fn(|i| Member {
                 name: names[i],
@@ -345,6 +331,22 @@ impl Loadout {
             let taken: Vec<&str> = self.squad[..place].iter().map(|m| m.name).collect();
             self.squad[place].name = names::draw(&stream, &taken);
         }
+    }
+
+    /// What the team is called in a run with this seed.
+    pub(crate) fn team_name(&self, seed: &Seed) -> String {
+        if self.team.is_empty() {
+            names::club(&seed.stream("team", 0))
+        } else {
+            self.team.clone()
+        }
+    }
+
+    /// Takes a name that was typed or read. One with nothing in it is no name.
+    pub(crate) fn name_team(&mut self, name: &str) {
+        let usable: String = name.chars().filter(|c| names::fits_club(*c)).collect();
+        let short: String = usable.trim().chars().take(names::LONGEST_CLUB).collect();
+        self.team = short.trim_end().to_owned();
     }
 
     /// Another name for one of them, picked at random.
@@ -371,7 +373,7 @@ impl Loadout {
 
     /// One line per setting, for the save file.
     pub(crate) fn to_lines(&self) -> String {
-        let mut out = format!("formation={}\n", self.formation);
+        let mut out = format!("team={}\nformation={}\n", self.team, self.formation);
         for (i, m) in self.squad.iter().enumerate() {
             let items = m.items.iter().flatten().filter_map(|i| ITEMS.get(*i));
             let items: Vec<&str> = items.map(|item| item.name).collect();
@@ -383,6 +385,9 @@ impl Loadout {
 
     /// Takes over one line of the save file. Anything unknown is left alone.
     pub(crate) fn read_line(&mut self, key: &str, value: &str) {
+        if key == "team" {
+            self.name_team(value);
+        }
         if key == "formation" {
             self.formation = value.parse().unwrap_or(0).min(FORMATIONS.len() - 1);
         }
@@ -393,8 +398,10 @@ impl Loadout {
         // The name comes first, but the next run brings new ones anyway.
         let mut parts = value.split(',').skip(1);
         let role = parts.next().unwrap_or("");
-        let known = ARCHETYPES.iter().find(|a| a.name == role);
-        if let Some(a) = known.filter(|_| member.role != PlayerRole::Keeper) {
+        // Nobody changes between the pitch and the goal.
+        let mut known = ARCHETYPES.iter().chain(&KEEPERS);
+        let keeps = member.role.is_keeper();
+        if let Some(a) = known.find(|a| a.name == role && a.role.is_keeper() == keeps) {
             member.role = a.role;
         }
         let worn = parts.next().unwrap_or("").split('+');
@@ -418,6 +425,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_archetype_spends_the_same_total_and_some_are_far_more_lopsided() {
+        for kind in &ARCHETYPES {
+            let stats = kind.stats.field_list();
+            assert_eq!(stats.iter().sum::<f32>(), BASE_TOTAL, "{}", kind.name);
+            assert!(
+                stats.iter().all(|v| (1.0..=9.0).contains(v)),
+                "{}",
+                kind.name
+            );
+        }
+        for kind in &KEEPERS {
+            let stats = kind.stats.goal_list();
+            assert_eq!(stats.iter().sum::<f32>(), KEEPER_TOTAL, "{}", kind.name);
+            assert!(stats.iter().all(|v| (3.0..=9.0).contains(v)));
+        }
+        for build in ["Balanced", "Specialist", "All in"] {
+            let count = ARCHETYPES.iter().filter(|a| a.build() == build).count();
+            assert!(count >= 2, "{build}: {count}");
+        }
+    }
+
+    #[test]
     fn any_mix_of_archetypes_gives_five_players_with_their_own_shirts() {
         for a in &ARCHETYPES {
             for b in &ARCHETYPES {
@@ -438,14 +467,20 @@ mod tests {
         }
     }
 
+    fn saved_name(seed: &Seed) -> String {
+        Loadout::default().team_name(seed)
+    }
+
     #[test]
     fn a_line_up_survives_saving_and_nonsense_does_not_break_it() {
         let mut saved = Loadout {
+            team: "Moth = Eaten".to_owned(),
             formation: 3,
             ..Loadout::default()
         };
         saved.squad[0].role = PlayerRole::Winger;
         saved.squad[3].role = PlayerRole::Winger;
+        saved.squad[4].role = PlayerRole::Rover;
         let mut loaded = Loadout::default();
         for line in saved.to_lines().lines() {
             let (key, value) = line.split_once('=').unwrap();
@@ -454,15 +489,25 @@ mod tests {
         assert_eq!(loaded, saved);
         for (key, value) in [
             ("formation", "99"),
+            ("team", "  Way too long a name for a team \u{7}"),
             ("player9", "Ash,Winger,"),
             ("player1", ",,"),
             ("player4", "Ash,Striker,Boots of Nothing"),
+            ("player2", "Ash,Wall,"),
             ("playerx", ""),
         ] {
             loaded.read_line(key, value);
         }
+        assert_eq!(loaded.team, "Way too long a nam");
         assert_eq!(loaded.formation, FORMATIONS.len() - 1);
-        assert_eq!(loaded.squad[4].role, PlayerRole::Keeper);
+        // Without a name of its own the seed decides, always the same way.
+        let seed = Seed::typed("MOTH").unwrap();
+        loaded.name_team("   ");
+        assert!(loaded.team.is_empty() && !loaded.team_name(&seed).is_empty());
+        assert_eq!(loaded.team_name(&seed), saved_name(&seed));
+        assert_eq!(saved.team_name(&seed), "Moth = Eaten");
+        assert_eq!(loaded.squad[4].role, PlayerRole::Rover);
+        assert!(!loaded.squad[2].role.is_keeper());
         assert_eq!(loaded.squad[1].name, saved.squad[1].name);
     }
 }

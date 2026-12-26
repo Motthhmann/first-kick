@@ -17,6 +17,7 @@ pub(crate) enum Screen {
     Settings,
     Help,
     Credits,
+    Ball,
 }
 
 pub(crate) struct App {
@@ -66,6 +67,7 @@ impl App {
         let (settings, loadout) = settings::load();
         let seed = Seed::random();
         let loadout = named(&loadout, &seed);
+        balls::choose(settings.ball);
         Self {
             ui: Ui::default(),
             screen: Screen::Menu,
@@ -87,7 +89,7 @@ impl App {
     }
 
     pub(crate) fn open(&mut self, screen: Screen) {
-        if matches!(screen, Screen::Settings | Screen::Help | Screen::Credits) {
+        if !matches!(screen, Screen::Menu | Screen::Match) {
             self.back = self.screen;
         }
         self.screen = screen;
@@ -121,6 +123,7 @@ impl App {
 
     /// Options changed: use them from now on and remember them.
     pub(crate) fn apply_settings(&mut self) {
+        balls::choose(self.settings.ball);
         self.game.settings = self.settings;
         self.game.quick_switch_mode = if self.settings.switch_to_cursor {
             QuickSwitchMode::Cursor
@@ -145,6 +148,15 @@ impl App {
         self.demo_view += (ball - self.demo_view) * (dt * 1.2).min(1.0);
     }
 
+    /// Winning the last match of a run is worth remembering for good.
+    fn count_cup(&mut self) {
+        if self.game.winner == Some(Side::Home) && self.game.is_final() {
+            self.settings.cups += 1;
+            self.game.settings.cups = self.settings.cups;
+            self.save();
+        }
+    }
+
     fn run_match(&mut self, dt: f32) {
         if self.game.phase == Phase::TeamSheet {
             team_sheet::show(self);
@@ -153,7 +165,11 @@ impl App {
         let game = &mut self.game;
         let escape = is_key_pressed(KeyCode::P) || is_key_pressed(KeyCode::Escape);
         if escape && game.phase == Phase::Playing {
-            game.paused = !game.paused;
+            if game.paused {
+                game.resume();
+            } else {
+                game.paused = true;
+            }
             game.mouse_busy = true;
             self.ui.reset();
         }
@@ -167,12 +183,15 @@ impl App {
                 diagnostics::save("played", &[stats]);
                 self.theirs = false;
                 self.ui.reset();
+                self.count_cup();
             }
         }
+        let game = &mut self.game;
         if is_key_pressed(KeyCode::F3) {
             game.show_stats = !game.show_stats;
         }
         render::draw_game(game);
+        render::explain_hud(&mut self.ui, game);
         if game.paused {
             menu::pause(self);
             return;
@@ -198,7 +217,9 @@ impl App {
             Screen::Settings => menu::settings_screen(self),
             Screen::Help => menu::help(self),
             Screen::Credits => menu::credits(self),
+            Screen::Ball => menu::ball_screen(self),
         }
+        self.ui.draw_tip();
         // During play nothing may cover the pitch, not even for a moment.
         if self.screen != Screen::Match || self.game.phase != Phase::Playing {
             self.ui.fade_in();

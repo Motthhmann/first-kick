@@ -1,0 +1,5 @@
+foot = box(1.72,1.5,0.14) | bevel(vertical,0.18,3) | move(0,0,0.56) | mat("foot", color=(0.86,0.32,0.08), roughness=0.5)
+c1 = cone(0.66,0.50,0.38,segs=48) | align(z,min,0.62) | mat("c1", color=(0.96,0.42,0.10), roughness=0.45)
+c2 = cone(0.505,0.375,0.32,segs=48) | align(z,min,1.0) | mat("c2", color=(0.96,0.95,0.92), roughness=0.4)
+c3 = cone(0.38,0.24,0.34,segs=48) | align(z,min,1.32) | mat("c3", color=(0.96,0.42,0.10), roughness=0.45)
+c4 = cone(0.245,0.15,0.20,segs=48) | align(z,min,1.66) | mat("c4", color=(0.96,0.95,0.92), roughness=0.4)

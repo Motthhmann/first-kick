@@ -21,6 +21,10 @@ pub(crate) struct Settings {
     /// Positions in `VOLUMES`.
     pub(crate) effects: usize,
     pub(crate) crowd: usize,
+    /// Not an option: how many times the Moth Cup has been won.
+    pub(crate) cups: usize,
+    /// What you play with, by its position in `balls::SKINS`.
+    pub(crate) ball: usize,
 }
 
 pub(crate) const SPEEDS: [(&str, f32); 3] = [("Slow", 0.54), ("Normal", 0.66), ("Fast", 0.80)];
@@ -48,18 +52,22 @@ impl Default for Settings {
             slide_to_cursor: false,
             effects: 2,
             crowd: 2,
+            cups: 0,
+            ball: 0,
         }
     }
 }
 
 impl Settings {
-    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 5] {
+    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 7] {
         [
             ("speed", &mut self.speed, SPEEDS.len()),
             ("length", &mut self.length, LENGTHS.len()),
             ("goals", &mut self.goals, GOALS.len()),
             ("effects", &mut self.effects, VOLUMES.len()),
             ("crowd", &mut self.crowd, VOLUMES.len()),
+            ("cups", &mut self.cups, usize::MAX),
+            ("ball", &mut self.ball, balls::SKINS.len()),
         ]
     }
 
@@ -148,6 +156,8 @@ mod tests {
             slide_to_cursor: true,
             effects: 0,
             crowd: 3,
+            cups: 12,
+            ball: 4,
         };
         let loadout = Loadout::default();
         let text = to_text(&settings, &loadout);

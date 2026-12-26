@@ -1,0 +1,7 @@
+brim = torus(0.72,0.115, segs=56) | rot(0,-9,0) | move(0.04,-0.02,0.74) | mat("brim", color=(0.40,0.05,0.12), roughness=0.9)
+cap = sphere(1.0, segs=56) | scale(1.06,1.0,0.34) | rot(0,-13,0) | move(-0.16,0.0,0.98) | mat("cap", color=(0.74,0.10,0.19), roughness=0.95)
+stem = cyl(0.05,0.24,segs=16) | rot(0,-16,0) | move(-0.22,0,1.40) | mat("stem", color=(0.40,0.05,0.12), roughness=0.9)
+handle = cone(0.045,0.075,1.25,segs=20) | rot(0,58,0) | move(0.92,-0.62,0.98) | mat("handle", color=(0.88,0.67,0.36), roughness=0.4)
+metal = cyl(0.095,0.20,segs=20) | rot(0,58,0) | move(1.52,-0.62,1.355) | mat("metal", color=(0.80,0.84,0.88), roughness=0.2)
+hair = sphere(0.15, segs=24) | scale(0.8,0.8,1.6) | rot(0,58,0) | move(1.74,-0.62,1.49) | mat("hair", color=(0.20,0.52,0.93), roughness=0.5)
+daubs = [sphere(r, segs=16) | scale(1,0.5,1) | move(x,y,z) for (x,y,z,r) in [(-0.62,-0.80,1.00,0.11),(-0.22,-0.93,0.94,0.08),(0.20,-0.88,0.92,0.10)]] | mat("daub", color=(0.98,0.80,0.24), roughness=0.4)

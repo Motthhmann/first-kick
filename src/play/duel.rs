@@ -16,7 +16,14 @@ const MISSED_SLIDE_STUN: f32 = 0.30;
 
 pub(crate) fn max_pressure(p: &Player) -> f32 {
     let size = 100.0 + (p.stats.physique - 5.0) * 8.0 + p.retention * 100.0;
-    size * if p.has(Ability::Bulldozer) { 0.7 } else { 1.0 }
+    // Keepers are not used to having it at their feet.
+    let used_to_it = p.has(Ability::RushKeeper) && !keeper::in_own_box(p.side, p.pos);
+    let clumsy = if p.keeper && p.feet && !used_to_it {
+        0.58
+    } else {
+        1.0
+    };
+    size * clumsy * if p.has(Ability::Bulldozer) { 0.7 } else { 1.0 }
 }
 
 /// How full the bar must be, from 0 to 1, before this player's slide wins the ball.
@@ -193,7 +200,7 @@ pub(crate) fn resolve_slides(game: &mut Game, dt: f32) {
             });
         }
         let Some(c) = game.ball.carrier else {
-            if pos.distance(game.ball.pos) < 25.0 {
+            if pos.distance(game.ball.pos) < 25.0 && game.ball.frozen <= 0.0 {
                 game.set_possession(i);
                 game.players[i].slide_timer = 0.0;
                 game.phrase("MINE!", Some(i), pos, WHITE);

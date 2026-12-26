@@ -24,6 +24,8 @@ pub(crate) struct Record {
     /// Defenders beaten with a skill move.
     pub(crate) dribbles: u32,
     pub(crate) lost: u32,
+    /// High balls met in the air.
+    pub(crate) headers: u32,
     pub(crate) saves: u32,
     pub(crate) held: u32,
     pub(crate) conceded: u32,
@@ -53,6 +55,7 @@ impl Record {
             (&mut self.interceptions, m.interceptions),
             (&mut self.dribbles, m.dribbles),
             (&mut self.lost, m.lost),
+            (&mut self.headers, m.headers),
             (&mut self.saves, m.saves),
             (&mut self.held, m.held),
             (&mut self.conceded, m.conceded),

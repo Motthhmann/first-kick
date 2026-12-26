@@ -2,15 +2,17 @@
 //! and the summary of a run.
 use crate::abilities::evolution;
 use crate::cosmetics::Choice;
+use crate::gadget_art::draw_still_cup;
 use crate::record::{Record, best_player, rating_of};
 use crate::render::{
     ability_line, draw_full_figure, draw_portrait, draw_role_badge, quality_color, role_color,
     stat_list, upgrade_color,
 };
 use crate::squad::archetype;
+use crate::tips::{self, Tip};
 use crate::ui::draw_text;
 use crate::ui::*;
-use crate::upgrades::{is_favoured, next_match, title_of, upgrade_apply, upgrade_target};
+use crate::upgrades::{card_of, is_favoured, next_match, upgrade_apply, upgrade_target};
 use crate::*;
 
 /// Where a button on these screens leads, beyond the match itself.
@@ -28,7 +30,11 @@ pub(crate) fn show(ui: &mut Ui, game: &mut Game, theirs: &mut bool) -> Go {
         Phase::GoalCelebration => celebration::show(ui, game),
         Phase::ChoosePlayer => player_pick(ui, game),
         Phase::ChooseUpgrade => upgrade_pick(ui, game),
-        Phase::FullTime => full_time(ui, game, theirs),
+        Phase::FullTime => {
+            if !celebration::ending(ui, game) {
+                full_time(ui, game, theirs);
+            }
+        }
         Phase::Summary => return summary(ui, game),
         Phase::Playing | Phase::TeamSheet => {}
     }
@@ -51,11 +57,16 @@ fn card(ui: &mut Ui, area: Rect) -> bool {
     hit.clicked
 }
 
-/// A player's stats in one or two columns, with the archetype's own stats brighter.
-pub(crate) fn draw_stat_list(p: &Player, x: f32, y: f32, width: f32, row: f32) {
+/// A player's stats with the archetype's own ones brighter. Each explains itself.
+pub(crate) fn draw_stat_list(ui: &mut Ui, p: &Player, x: f32, y: f32, width: f32, row: f32) {
     for (n, (stat, name, value)) in stat_list(p).into_iter().enumerate() {
         let y = y + n as f32 * row;
         let own = archetype(p.role).favours.contains(&stat);
+        let area = Rect::new(x - 8.0, y - 6.0 - row * 0.5, width + 16.0, row);
+        if area.contains(ui.mouse) {
+            round_rect(area, 6.0, HOVER);
+        }
+        ui.explain(area, || tips::of_stat(p, stat));
         draw_text(name, x, y, 18.0, if own { TEXT } else { SOFT });
         let color = if own { ACCENT } else { fade(TEXT, 0.55) };
         meter(x + 104.0, y - 9.0, width - 144.0, value / 10.0, color);
@@ -85,18 +96,33 @@ fn player_pick(ui: &mut Ui, game: &mut Game) {
         draw_centered(p.name, middle, area.y + 124.0, 28.0, TEXT);
         let kind = archetype(p.role).name;
         draw_centered(kind, middle, area.y + 148.0, 19.0, role_color(p.role));
+        let about = Rect::new(middle - 80.0, area.y + 130.0, 160.0, 26.0);
+        ui.explain(about, || tips::of_role(p.role));
         draw_role_badge(p.role, vec2(area.x + 28.0, area.y + 28.0), 12.0);
-        draw_stat_list(p, area.x + 18.0, area.y + 188.0, area.w - 36.0, 25.0);
+        draw_stat_list(ui, p, area.x + 18.0, area.y + 188.0, area.w - 36.0, 25.0);
         rule(area.x + 18.0, area.y + 432.0, area.w - 36.0);
-        for (row, ability) in p.abilities.iter().rev().take(3).enumerate() {
+        // The newest three, or two and how many more there are.
+        let shown = if p.abilities.len() > 3 { 2 } else { 3 };
+        let line = |row: usize| {
             let y = area.y + 460.0 + row as f32 * 24.0;
-            draw_centered(
-                &ability_line(p, *ability),
-                middle,
-                y,
-                18.0,
-                quality_color(3),
-            );
+            (y, Rect::new(area.x + 10.0, y - 18.0, area.w - 20.0, 24.0))
+        };
+        for (row, ability) in p.abilities.iter().rev().take(shown).enumerate() {
+            let (y, about) = line(row);
+            if about.contains(ui.mouse) {
+                round_rect(about, 6.0, HOVER);
+            }
+            let color = quality_color(card_of(*ability).quality);
+            draw_centered(&ability_line(p, *ability), middle, y, 18.0, color);
+            ui.explain(about, || tips::of_ability(p, *ability));
+        }
+        if p.abilities.len() > shown {
+            let (y, about) = line(shown);
+            let rest = p.abilities.iter().rev().skip(shown);
+            let rest: Vec<(String, Color)> = rest.map(|a| (ability_line(p, *a), SOFT)).collect();
+            let text = format!("and {} more", rest.len());
+            draw_centered(&text, middle, y, 18.0, MUTED);
+            ui.explain(about, || Tip::list("Also", rest));
         }
         if p.abilities.is_empty() {
             draw_centered("No abilities yet", middle, area.y + 460.0, 18.0, MUTED);
@@ -134,6 +160,7 @@ fn upgrade_pick(ui: &mut Ui, game: &mut Game) {
             draw_circle(x + 7.0 + pip as f32 * 20.0, area.y + 32.0, 6.0, color);
         }
         let after = x + c.quality as f32 * 20.0 + 6.0;
+        let changes = tips::changes(p, c);
         let quality = format!("Quality {}", c.quality);
         draw_text(&quality, after, area.y + 38.0, BODY, color);
         if is_favoured(p.role, c) {
@@ -159,7 +186,34 @@ fn upgrade_pick(ui: &mut Ui, game: &mut Game) {
         if let Some(next) = c.ability.and_then(evolution) {
             let line = format!("Evolves when you {}", next.task);
             let bottom = area.y + area.h - 24.0;
-            draw_text(&line, x, bottom, 18.0, quality_color(4));
+            let size = stage::fit(&line, area.w - 48.0, 18.0);
+            draw_text(&line, x, bottom, size, quality_color(4));
+            let about = Rect::new(x - 8.0, bottom - 22.0, area.w - 32.0, 32.0);
+            ui.explain(about, || tips::of_card(card_of(next.into)));
+        }
+        // What it does to their numbers, from the bottom up.
+        let foot = area.y + area.h
+            - if c.ability.and_then(evolution).is_some() {
+                54.0
+            } else {
+                24.0
+            };
+        for (n, (stat, before, after)) in changes.iter().rev().enumerate() {
+            let y = foot - n as f32 * 26.0;
+            let about = Rect::new(x - 8.0, y - 19.0, area.w - 32.0, 26.0);
+            if about.contains(ui.mouse) {
+                round_rect(about, 6.0, HOVER);
+            }
+            ui.explain(about, || tips::of_stat(p, *stat));
+            draw_text(stat.name(), x, y, 18.0, SOFT);
+            let up = after > before;
+            let (low, high) = if up { (before, after) } else { (after, before) };
+            let bar = Rect::new(x + 104.0, y - 9.0, area.w - 48.0 - 188.0, 6.0);
+            let color = if up { GOOD } else { BAD };
+            meter(bar.x, bar.y, bar.w, high / 10.0, color);
+            round_rect(Rect::new(bar.x, bar.y, bar.w * low / 10.0, 6.0), 3.0, SOFT);
+            let change = format!("{before} to {after}");
+            draw_right(&change, area.x + area.w - 24.0, y, 18.0, color);
         }
     }
     let Some(upgrade) = picked else {
@@ -174,7 +228,7 @@ fn upgrade_pick(ui: &mut Ui, game: &mut Game) {
         game.selected = target.min(3);
         game.phase = Phase::Playing;
         game.mouse_busy = true;
-        game.reset_kickoff(game.kick_side);
+        game.restart(game.kick_side);
         game.toast(&format!("{name} has {}", upgrade.title));
     }
 }
@@ -275,28 +329,32 @@ fn draw_rating(rating: f32, middle: f32, y: f32) {
     draw_centered(&format!("{rating:.1}"), middle, y + 22.0, BODY, INK);
 }
 
-/// "Phantom, Quickstep x2", in the order they were picked up.
-fn upgrade_names(p: &Player) -> String {
-    let mut names: Vec<(&str, u32)> = Vec::new();
-    let titles: Vec<&str> = if p.side == Side::Home {
-        p.cards.iter().map(|c| c.title).collect()
+/// "Phantom", "Quickstep x2", in the order they were picked up, and what they do.
+fn upgrade_names(p: &Player) -> Vec<(String, Tip)> {
+    let cards: Vec<&upgrades::Upgrade> = if p.side == Side::Home {
+        p.cards.iter().collect()
     } else {
-        p.abilities.iter().map(|a| title_of(*a)).collect()
+        p.abilities.iter().map(|a| card_of(*a)).collect()
     };
-    for title in titles {
-        match names.iter_mut().find(|(name, _)| *name == title) {
+    let mut names: Vec<(&upgrades::Upgrade, u32)> = Vec::new();
+    for card in cards {
+        match names.iter_mut().find(|(c, _)| c.title == card.title) {
             Some((_, count)) => *count += 1,
-            None => names.push((title, 1)),
+            None => names.push((card, 1)),
         }
     }
-    let text = |(name, count): (&str, u32)| {
+    let text = |(card, count): (&upgrades::Upgrade, u32)| {
+        let tip = match card.ability {
+            Some(ability) => tips::of_ability(p, ability),
+            None => tips::of_card(card),
+        };
         if count > 1 {
-            format!("{name} x{count}")
+            (format!("{} x{count}", card.title), tip)
         } else {
-            name.to_owned()
+            (card.title.to_owned(), tip)
         }
     };
-    names.into_iter().map(text).collect::<Vec<_>>().join(", ")
+    names.into_iter().map(text).collect()
 }
 
 pub(crate) struct Row<'a> {
@@ -306,7 +364,7 @@ pub(crate) struct Row<'a> {
 }
 
 /// One row per player, with their upgrades underneath. Rows are 76 tall.
-pub(crate) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
+pub(crate) fn draw_table(ui: &mut Ui, area: Rect, rows: &[Row], columns: &[Column]) {
     panel(area);
     let numbers: f32 = columns.iter().map(|c| c.width).sum();
     let right = area.x + area.w - 16.0;
@@ -333,19 +391,19 @@ pub(crate) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
         draw_text(p.name, area.x + 84.0, y + 34.0, size, TEXT);
         let after = area.x + 100.0 + text_width(p.name, size);
         draw_role_badge(p.role, vec2(after, y + 27.0), 8.0);
+        let badge = Rect::new(after - 12.0, y + 15.0, 24.0, 24.0);
+        ui.explain(badge, || tips::of_role(p.role));
         let upgrades = upgrade_names(p);
         let none = if p.side == Side::Home {
             "No upgrades yet"
         } else {
             "No abilities"
         };
-        let line = if upgrades.is_empty() { none } else { &upgrades };
-        let room = area.w - 110.0;
-        let mut lines = wrapped(line, room, SMALL);
-        if lines.len() > 1 {
-            lines[0] += " and more";
+        let at = vec2(area.x + 84.0, y + 62.0);
+        if upgrades.is_empty() {
+            draw_text(none, at.x, at.y, SMALL, MUTED);
         }
-        draw_text(&lines[0], area.x + 84.0, y + 62.0, SMALL, MUTED);
+        tips::names(ui, upgrades, at, area.w - 110.0, (SMALL, MUTED));
         draw_rating(row.rating, rating_at, y + 12.0);
         let mut x = first;
         for column in columns {
@@ -362,7 +420,8 @@ pub(crate) fn draw_table(area: Rect, rows: &[Row], columns: &[Column]) {
     }
 }
 
-/// The teams of the run with the scores so far. The next one has a ring.
+/// The teams of the run with the scores so far, and the cup behind the last of them. The
+/// next one has a ring.
 pub(crate) fn draw_fixtures(game: &Game, x: f32, y: f32, gap: f32, radius: f32) {
     for (n, team) in game.fixtures.iter().enumerate() {
         let center = vec2(x + n as f32 * gap, y);
@@ -384,19 +443,23 @@ pub(crate) fn draw_fixtures(game: &Game, x: f32, y: f32, gap: f32, radius: f32) 
             draw_centered(&score, center.x, center.y + radius + 26.0, SMALL, color);
         }
     }
+    let won = game.results.iter().filter(|[a, b]| a > b).count() == RUN_LENGTH;
+    let tint = Color::new(1.0, 1.0, 1.0, if won { 1.0 } else { 0.55 });
+    let end = x + game.fixtures.len() as f32 * gap;
+    draw_still_cup(vec2(end, y - radius * 0.2), radius * 3.6, tint);
 }
 
 fn full_time(ui: &mut Ui, game: &mut Game, theirs: &mut bool) {
     cover(BASE);
     let won = game.winner == Some(Side::Home);
     let team = game.opponent();
-    let title = if won {
-        "Full time: won"
-    } else {
-        "Full time: lost"
+    let title = match (won, game.is_final()) {
+        (true, true) => "The cup is yours",
+        (true, false) => "Full time: won",
+        _ => "Full time: lost",
     };
     draw_text(title, 32.0, 68.0, TITLE, TEXT);
-    let below = format!("Match {} of {RUN_LENGTH} against {}", game.stage, team.name);
+    let below = format!("{} against {}", game.round(), team.name);
     draw_text(&below, 32.0, 100.0, BODY, SOFT);
 
     // The score, with both sides' faces.
@@ -422,7 +485,7 @@ fn full_time(ui: &mut Ui, game: &mut Game, theirs: &mut bool) {
     draw_rating(rating_of(game, best), side.x + 278.0, side.y + 40.0);
 
     let tabs = Rect::new(32.0, 144.0, 440.0, 44.0);
-    if let Some(tab) = ui.choice(tabs, &["Your five", team.name], *theirs as usize) {
+    if let Some(tab) = ui.choice(tabs, &[&game.team, team.name], *theirs as usize) {
         *theirs = tab == 1;
     }
     let first = if *theirs { 5 } else { 0 };
@@ -433,7 +496,8 @@ fn full_time(ui: &mut Ui, game: &mut Game, theirs: &mut bool) {
             rating: rating_of(game, i),
         })
         .collect();
-    draw_table(Rect::new(32.0, 204.0, W - 64.0, 432.0), &rows, ALL_COLUMNS);
+    let table = Rect::new(32.0, 204.0, W - 64.0, 432.0);
+    draw_table(ui, table, &rows, ALL_COLUMNS);
     draw_fixtures(game, 60.0, 700.0, 68.0, 16.0);
 
     let label = if game.win_pick {
@@ -474,19 +538,34 @@ fn summary(ui: &mut Ui, game: &Game) -> Go {
         .filter(|[ours, theirs]| ours > theirs)
         .count();
     let complete = won == RUN_LENGTH;
-    let title = if complete { "Run complete" } else { "Run over" };
-    draw_text(title, 32.0, 68.0, TITLE, TEXT);
+    let title = if complete {
+        "Moth Cup winners"
+    } else {
+        "Run over"
+    };
+    draw_text(
+        title,
+        32.0,
+        68.0,
+        TITLE,
+        if complete { ACCENT } else { TEXT },
+    );
     let below = match game.winner {
-        _ if complete => format!("Beat all {RUN_LENGTH} teams"),
-        Some(Side::Away) => format!(
-            "Lost to {} in match {} of {RUN_LENGTH}",
-            game.opponent().name,
-            game.stage
-        ),
-        _ => format!("Stopped after winning {won} of {RUN_LENGTH} matches"),
+        _ if complete => format!("{} beat all {RUN_LENGTH} teams", game.team),
+        Some(Side::Away) => {
+            let (foe, round) = (game.opponent().name, game.round().to_lowercase());
+            let the = if round.ends_with("-final") {
+                "the "
+            } else {
+                ""
+            };
+            let short = RUN_LENGTH - won;
+            format!("Lost to {foe} in {the}{round}, {short} short of the cup")
+        }
+        _ => format!("{} won {won} of {RUN_LENGTH} matches", game.team),
     };
     draw_text(&below, 32.0, 100.0, BODY, SOFT);
-    draw_fixtures(game, 748.0, 58.0, 66.0, 18.0);
+    draw_fixtures(game, 700.0, 58.0, 64.0, 17.0);
 
     let five = &game.players[..5];
     let most = |value: fn(&Record) -> f32| {
@@ -517,7 +596,8 @@ fn summary(ui: &mut Ui, game: &Game) -> Go {
             rating: player.run.average(),
         })
         .collect();
-    draw_table(Rect::new(32.0, 276.0, W - 64.0, 432.0), &rows, ALL_COLUMNS);
+    let table = Rect::new(32.0, 276.0, W - 64.0, 432.0);
+    draw_table(ui, table, &rows, ALL_COLUMNS);
     if ui.button(
         Rect::new(32.0, 728.0, 180.0, 48.0),
         "Main menu",
