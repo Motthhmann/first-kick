@@ -105,19 +105,9 @@ impl Career {
         career
     }
 
-    /// A failed write is reported but never stops the game.
     pub(crate) fn save(&self) {
-        let Some(path) = file() else {
-            return;
-        };
-        let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
-        // Written next to the old one first, so a power cut never leaves half a file.
-        let draft = path.with_extension("new");
-        let written = folder
-            .and_then(|_| std::fs::write(&draft, self.to_text()))
-            .and_then(|_| std::fs::rename(&draft, &path));
-        if let Err(error) = written {
-            eprintln!("could not write {}: {error}", path.display());
+        if let Some(path) = file() {
+            settings::write(&path, &self.to_text());
         }
     }
 }
