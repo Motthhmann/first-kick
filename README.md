@@ -109,7 +109,7 @@ You control the player with the yellow ring. The thick ring around a player is t
 
 In the settings, **E** can follow the mouse instead of the ball (**V** changes it during a match), and slides can go where the mouse points. The in-game **Help** screen explains the pressure bar, tackling, classes, ratings and the academy, and lists every card.
 
-Everything is saved in `%APPDATA%\First Kick`: settings, your academy, what you unlocked, and a season in progress after every step. A Moth Cup run is not saved when you close the game.
+Everything is saved in `%APPDATA%\First Kick`: settings, your academy, what you unlocked, and a season or a Moth Cup run in progress after every step. A match you leave halfway starts again from kick-off.
 
 ## Build from source
 

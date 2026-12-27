@@ -1,6 +1,7 @@
-//! What lasts longer than a run: what you did so far, the academy, the leagues you won and
-//! the season you are in. It has a small file of its own.
+//! What lasts longer than a run: what you did so far, the academy, the leagues you won,
+//! and the season and the cup run you are in. It has a small file of its own.
 use crate::academy::Academy;
+use crate::cup::Cup;
 use crate::season::Saved;
 use crate::unlocks::{self, TASKS};
 use crate::*;
@@ -17,6 +18,8 @@ pub(crate) struct Career {
     pub(crate) academy: Academy,
     /// The season that is being played, as it was at the last stop.
     pub(crate) season: Option<Saved>,
+    /// The same for the Moth Cup.
+    pub(crate) cup: Option<Cup>,
     /// Testers can open everything. It is not kept.
     pub(crate) open_all: bool,
     /// The password was typed, so the test tools show in the main menu.
@@ -65,6 +68,9 @@ impl Career {
         if let Some(season) = &self.season {
             out += &season.to_lines();
         }
+        if let Some(cup) = &self.cup {
+            out += &cup.to_lines();
+        }
         out
     }
 
@@ -72,6 +78,7 @@ impl Career {
     fn from_text(text: &str) -> Self {
         let mut career = Self::default();
         let mut season = Saved::default();
+        let mut cup = Cup::default();
         for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
             match key {
                 "coins" => career.coins = value.parse().unwrap_or(0),
@@ -90,11 +97,13 @@ impl Career {
                 _ => {
                     career.academy.read_line(key, value);
                     season.read_line(key, value);
+                    cup.read_line(key, value);
                 }
             }
         }
         career.academy.mend();
         career.season = season.usable(&career.academy);
+        career.cup = cup.usable();
         career
     }
 
@@ -149,10 +158,15 @@ mod tests {
             p.id = m.id;
         }
         career.season = Some(Saved::of(&season, &game));
+        // A file from before cup runs were kept.
         assert_eq!(Career::from_text(&career.to_text()), career);
-        let broken = "coins=-4\ncount=|\ncount=x|y\nnews=Nothing\nmember=1|2\nseason=\n===\n\u{0}";
+        career.cup = Cup::of(&Game::new());
+        assert!(career.cup.is_some());
+        assert_eq!(Career::from_text(&career.to_text()), career);
+        let broken = "coins=-4\ncount=|\ncount=x|y\nnews=Nothing\nmember=1|2\nseason=\ncup=|\ncup starter=1\n===\n\u{0}";
         let read = Career::from_text(broken);
         assert!(read.coins == 0 && read.news.is_empty() && read.season.is_none());
+        assert!(read.cup.is_none());
         assert!(!read.academy.members.is_empty(), "there is always a squad");
     }
 

@@ -427,6 +427,12 @@ pub(crate) struct Saved {
     tilt: f32,
     earned: u32,
     owed: Option<Deal>,
+    crew: Crew,
+}
+
+/// The five and what they did so far. A cup run keeps the same.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub(crate) struct Crew {
     team: String,
     formation: usize,
     picks: usize,
@@ -445,18 +451,10 @@ struct SavedPlayer {
     run: record::Record,
 }
 
-impl Saved {
-    pub(crate) fn of(season: &Season, game: &Game) -> Self {
+impl Crew {
+    pub(crate) fn of(game: &Game) -> Self {
         let titles = |p: &Player| p.cards.iter().map(|c| c.title).collect();
         Self {
-            seed: season.seed.text().to_owned(),
-            league: season.league,
-            number: season.number,
-            path: season.path.clone(),
-            replays: season.replays,
-            tilt: (season.tilt * 100.0).round() / 100.0,
-            earned: season.earned,
-            owed: season.owed,
             team: game.team.clone(),
             formation: game.formations[0],
             picks: game.picks,
@@ -476,35 +474,8 @@ impl Saved {
         }
     }
 
-    /// Whether this member of the academy is playing it.
-    pub(crate) fn has(&self, id: u32) -> bool {
-        self.five.iter().any(|p| p.id == id)
-    }
-
-    /// "At Frostfield, 4 of 9 matches won".
-    pub(crate) fn standing(&self) -> String {
-        let ground = (self.path.len() / STEPS).min(PER_LEAGUE - 1);
-        let place = worlds::WORLDS[ground_of(self.league, ground)].name;
-        let won = self.results.iter().filter(|[a, b]| a > b).count();
-        format!(
-            "{} are at {place}, with {won} of {MATCHES} matches won",
-            self.team
-        )
-    }
-
-    /// The season to go on with.
-    pub(crate) fn game(&self, settings: &Settings) -> Option<Game> {
-        let seed = Seed::typed(&self.seed)?;
-        let mut season = Season::draw(seed.clone(), self.league, self.number);
-        if self.path.len() >= season.route.len() {
-            return None;
-        }
-        season.at = self.path.len();
-        season.path = self.path.clone();
-        season.replays = self.replays;
-        season.tilt = self.tilt;
-        season.earned = self.earned;
-        season.owed = self.owed;
+    /// A run that has these five in it, before its first match.
+    pub(crate) fn game(&self, settings: &Settings, seed: Seed) -> Game {
         let mut loadout = Loadout {
             formation: self.formation,
             ..Loadout::default()
@@ -525,55 +496,22 @@ impl Saved {
             p.run = saved.run;
             upgrades::rebuild(p);
         }
-        let stage = season.matches_won() + 1;
-        let teams: Vec<usize> = (0..season.at)
-            .filter(|n| season.route[*n][0].is_match())
-            .map(|n| match season.route[n].get(season.path[n]) {
-                Some(Stop::Match { team, .. }) => *team,
-                _ => teams::boss_of(season.league, n / STEPS),
-            })
-            .collect();
-        let owed = season.owed;
-        begin(&mut game, season);
-        for (slot, team) in game.fixtures.iter_mut().zip(teams) {
-            *slot = team;
-        }
-        game.stage = stage;
         game.team = self.team.clone();
         game.picks = self.picks;
         game.results = self.results.clone();
-        game.phase = Phase::Route;
-        if let Some(deal) = owed {
-            // The last match was won, but nobody has picked a card for it.
-            game.stage -= 1;
-            game.deal = deal;
-            game.phase = Phase::ChoosePlayer;
-        }
-        teams::line_up(&mut game);
-        place_players(&mut game.players);
-        Some(game)
+        game.locked = upgrades::locked();
+        game
     }
 
-    pub(crate) fn to_lines(&self) -> String {
-        let path: Vec<String> = self.path.iter().map(usize::to_string).collect();
+    /// `run` goes in front of every key, so two runs fit in one file.
+    pub(crate) fn to_lines(&self, run: &str) -> String {
         let results: Vec<String> = self
             .results
             .iter()
             .map(|[a, b]| format!("{a}-{b}"))
             .collect();
-        let owed = self.owed.map_or("", Deal::name);
         let mut out = format!(
-            "season={}|{}|{}|{}|{}|{:.2}|{}|{owed}\n",
-            self.seed,
-            self.league,
-            self.number,
-            path.join(","),
-            self.replays,
-            self.tilt,
-            self.earned
-        );
-        out += &format!(
-            "road={}|{}|{}|{}\n",
+            "{run}road={}|{}|{}|{}\n",
             self.team,
             self.formation,
             self.picks,
@@ -581,7 +519,7 @@ impl Saved {
         );
         for p in &self.five {
             out += &format!(
-                "starter={}|{}|{}|{}|{}|{}|{}\n",
+                "{run}starter={}|{}|{}|{}|{}|{}|{}\n",
                 p.id,
                 p.person.to_text(),
                 archetype(p.role).name,
@@ -597,18 +535,9 @@ impl Saved {
     pub(crate) fn read_line(&mut self, key: &str, value: &str) {
         let parts: Vec<&str> = value.split('|').collect();
         match (key, &parts[..]) {
-            ("season", [seed, league, number, path, replays, tilt, earned, owed]) => {
-                self.seed = (*seed).to_owned();
-                self.league = league.parse().unwrap_or(0);
-                self.number = number.parse().unwrap_or(0);
-                self.path = path.split(',').filter_map(|n| n.parse().ok()).collect();
-                self.replays = replays.parse().unwrap_or(0);
-                self.tilt = tilt.parse().unwrap_or(0.0);
-                self.earned = earned.parse().unwrap_or(0);
-                self.owed = Deal::named(owed);
-            }
-            ("road", [team, formation, picks, results]) => {
-                self.team = (*team).to_owned();
+            // A team can have a | in its name.
+            ("road", [team @ .., formation, picks, results]) => {
+                self.team = team.join("|");
                 let formation = formation.parse().unwrap_or(0);
                 self.formation = if formation < squad::FORMATIONS.len() {
                     formation
@@ -627,17 +556,126 @@ impl Saved {
         }
     }
 
+    /// Whether all five are there, with the keeper in goal.
+    pub(crate) fn is_whole(&self) -> bool {
+        let mut places = self.five.iter().enumerate();
+        self.five.len() == 5 && places.all(|(n, p)| p.role.is_keeper() == (n == 4))
+    }
+}
+
+impl Saved {
+    pub(crate) fn of(season: &Season, game: &Game) -> Self {
+        Self {
+            seed: season.seed.text().to_owned(),
+            league: season.league,
+            number: season.number,
+            path: season.path.clone(),
+            replays: season.replays,
+            tilt: (season.tilt * 100.0).round() / 100.0,
+            earned: season.earned,
+            owed: season.owed,
+            crew: Crew::of(game),
+        }
+    }
+
+    /// Whether this member of the academy is playing it.
+    pub(crate) fn has(&self, id: u32) -> bool {
+        self.crew.five.iter().any(|p| p.id == id)
+    }
+
+    /// "At Frostfield, 4 of 9 matches won".
+    pub(crate) fn standing(&self) -> String {
+        let ground = (self.path.len() / STEPS).min(PER_LEAGUE - 1);
+        let place = worlds::WORLDS[ground_of(self.league, ground)].name;
+        let won = self.crew.results.iter().filter(|[a, b]| a > b).count();
+        format!(
+            "{} are at {place}, with {won} of {MATCHES} matches won",
+            self.crew.team
+        )
+    }
+
+    /// The season to go on with.
+    pub(crate) fn game(&self, settings: &Settings) -> Option<Game> {
+        let seed = Seed::typed(&self.seed)?;
+        let mut season = Season::draw(seed.clone(), self.league, self.number);
+        if self.path.len() >= season.route.len() {
+            return None;
+        }
+        season.at = self.path.len();
+        season.path = self.path.clone();
+        season.replays = self.replays;
+        season.tilt = self.tilt;
+        season.earned = self.earned;
+        season.owed = self.owed;
+        let mut game = self.crew.game(settings, seed);
+        let stage = season.matches_won() + 1;
+        let teams: Vec<usize> = (0..season.at)
+            .filter(|n| season.route[*n][0].is_match())
+            .map(|n| match season.route[n].get(season.path[n]) {
+                Some(Stop::Match { team, .. }) => *team,
+                _ => teams::boss_of(season.league, n / STEPS),
+            })
+            .collect();
+        let owed = season.owed;
+        begin(&mut game, season);
+        for (slot, team) in game.fixtures.iter_mut().zip(teams) {
+            *slot = team;
+        }
+        game.stage = stage;
+        game.phase = Phase::Route;
+        if let Some(deal) = owed {
+            // The last match was won, but nobody has picked a card for it.
+            game.stage -= 1;
+            game.deal = deal;
+            game.phase = Phase::ChoosePlayer;
+        }
+        teams::line_up(&mut game);
+        place_players(&mut game.players);
+        Some(game)
+    }
+
+    pub(crate) fn to_lines(&self) -> String {
+        let path: Vec<String> = self.path.iter().map(usize::to_string).collect();
+        let owed = self.owed.map_or("", Deal::name);
+        let out = format!(
+            "season={}|{}|{}|{}|{}|{:.2}|{}|{owed}\n",
+            self.seed,
+            self.league,
+            self.number,
+            path.join(","),
+            self.replays,
+            self.tilt,
+            self.earned
+        );
+        out + &self.crew.to_lines("")
+    }
+
+    pub(crate) fn read_line(&mut self, key: &str, value: &str) {
+        let parts: Vec<&str> = value.split('|').collect();
+        match (key, &parts[..]) {
+            ("season", [seed, league, number, path, replays, tilt, earned, owed]) => {
+                self.seed = (*seed).to_owned();
+                self.league = league.parse().unwrap_or(0);
+                self.number = number.parse().unwrap_or(0);
+                self.path = path.split(',').filter_map(|n| n.parse().ok()).collect();
+                self.replays = replays.parse().unwrap_or(0);
+                self.tilt = tilt.parse().unwrap_or(0.0);
+                self.earned = earned.parse().unwrap_or(0);
+                self.owed = Deal::named(owed);
+            }
+            _ => self.crew.read_line(key, value),
+        }
+    }
+
     /// None if the file did not hold a whole season, or one of the five left the academy.
     pub(crate) fn usable(self, academy: &Academy) -> Option<Self> {
-        let whole = self.five.len() == 5
+        let whole = self.crew.is_whole()
             && self.league < LEAGUES.len()
             && self.path.len() < STEPS * PER_LEAGUE
             && self.tilt.is_finite()
             && Seed::typed(&self.seed).is_some();
-        let known = self.five.iter().all(|p| academy.get(p.id).is_some());
-        let places = self.five.iter().enumerate();
-        let mut in_place = places.map(|(n, p)| p.role.is_keeper() == (n == 4));
-        (whole && known && in_place.all(|ok| ok)).then_some(self)
+        let known = self.crew.five.iter().all(|p| academy.get(p.id).is_some());
+        (whole && known).then_some(self)
     }
 }
 
