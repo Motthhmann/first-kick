@@ -86,7 +86,7 @@ A season (`src/run/season.rs`) is three grounds of five steps: match, stop, matc
 
 `src/run/seed.rs`. A seed is a short text. `Seed::stream(purpose, number)` gives random numbers for one purpose, so using more of one never changes another. The fixtures, your players' names, the team's name and every hand of cards come from it. A team name typed by the player replaces the seed's in every run until it is cleared. The match itself does not: that is up to you.
 
-## Classes, formations and items
+## Classes and formations
 
 The code calls classes archetypes. One sets a player's stats and which cards they are dealt most. Every outfield one has the same total, 45 points over ten stats, and a test checks it. Keepers have a list of their own, `KEEPERS`, with 56 points over nine stats.
 
@@ -94,7 +94,7 @@ On the pitch there are ten: Striker, Poacher, Sniper, Playmaker, Winger, Trickst
 
 Formations are Balanced, Wide, High, Box and Deep.
 
-`src/run/squad.rs` has one list for each: `ARCHETYPES`, `FORMATIONS` and `ITEMS`. A new line in a list shows up in the menus by itself; a new archetype also needs a `PlayerRole` in `src/main.rs` and a colour and a sign in `src/play/render.rs`. `ITEMS` is empty for now. The two item slots on the team sheet start working as soon as it has an entry.
+`src/run/squad.rs` has the lists: `ARCHETYPES`, `KEEPERS` and `FORMATIONS`. A new entry shows up in the menus by itself; a new archetype also needs a `PlayerRole` in `src/main.rs`, a colour and a sign in `src/play/render.rs`, and its habits in `natural` in `src/play/mind.rs`. The slots on the team sheet are for card paths and an ability, see [Upgrades](#upgrades).
 
 ## The Moth Cup
 
@@ -176,7 +176,7 @@ Players, Match and Thinking change a test match, which is a `Game` of its own wi
 
 - `src/main.rs`: shared game data and the start of the program. `src/luck.rs` has the random numbers of a match: use its `gen_range`, so tests stay repeatable.
 - `src/play/`: the match itself. `ai` (movement and decisions), `mind` (how clever and what they like), `passing`, `keeper`, `duel` (pressure bar and slides), `dribble` (skill moves), `rules` (cards and traits as data), `abilities`, `powers` (the F key), `dragons`, `gadgets` and `gadget_art` (what keepers get up to, and pictures to wear), `effects`, `grounds` and `pitches`, `gameplay` (ball, contacts, goals), `headers`, `balls` (match balls and trails), `controls`, `render`, `cosmetics`, `wardrobe`, `costumes` and `pen` (what players wear), `sound`, `diagnostics`.
-- `src/run/`: what lasts longer than a match. `squad` (classes, formations, items, your line-up), `teams` and `bosses` (the opponents), `worlds` (leagues and grounds), `season`, `events`, `academy`, `traits`, `career` (its save file), `unlocks`, `cards`, `upgrades`, `synergies`, `seed`, `names`, `shouts`, `record` (stats and ratings), `settings` (options and their save file).
+- `src/run/`: what lasts longer than a match. `squad` (classes, formations, your line-up), `teams` and `bosses` (the opponents), `worlds` (leagues and grounds), `season`, `events`, `academy`, `traits`, `career` (its save file), `unlocks`, `cards`, `upgrades`, `synergies`, `seed`, `names`, `shouts`, `record` (stats and ratings), `settings` (options and their save file).
 - `src/screens/`: `app` (which screen is open), `home`, `menu` (settings and credits), `help`, `campaign`, `route`, `postcard`, `club` (the academy), `album`, `team_sheet`, `paths` (the skill paths), `pause`, `results`, `debug`, `debug_match` and `debug_career` (the test tools), `celebration`, `goal_scenes`, `concede_scenes`, `endings` and `stage` (the scenes after goals and matches), `tips` (what the bubbles say), `ui` (shared parts).
 - `assets/fonts`, `assets/sprites`, `assets/sounds`, `assets/licences`, `assets/names.txt`, `assets/shouts.txt`: files built into the game.
 - `assets/kits`: the [Sculta](https://github.com/wrong-nebula/sculta) models of the team looks. `bash assets/kits/make.sh` renders the sprite sheets again.
