@@ -1,6 +1,7 @@
 //! The match ball. It is a real ball, painted point by point and lit from the top left, so
 //! it rolls the way it moves. Everything that flies with it is here too: its shadow, its
 //! trail and where a high one comes down. A new skin is one more entry in `SKINS`.
+use crate::pen::mix;
 use crate::ui::{ACCENT, draw_label, fade};
 use crate::*;
 use std::cell::RefCell;
@@ -503,40 +504,34 @@ pub(crate) fn roll(spin: Quat, way: Vec2) -> Quat {
 /// How far up the screen something is that is this many crossbars above the grass.
 pub(crate) const UP: f32 = 46.0;
 
-// What a trail looks like: plain, unless there is something to know about the ball.
-fn trail_color(ball: &Ball) -> Color {
+/// A trail color that says something about the ball which matters more than how well it
+/// was kicked.
+pub(crate) fn warning(ball: &Ball) -> Option<Color> {
     if ball.meteor || ball.burning {
-        Color::from_rgba(255, 146, 62, 170)
+        Some(Color::from_rgba(255, 146, 62, 170))
     } else if ball.comet {
-        Color::from_rgba(150, 220, 255, 170)
-    } else if ball.can_be_headed() {
-        fade(ACCENT, 0.85)
+        Some(Color::from_rgba(150, 220, 255, 170))
     } else {
-        Color::from_rgba(255, 255, 255, 84)
+        ball.can_be_headed().then(|| fade(ACCENT, 0.85))
     }
 }
 
-fn draw_trail(game: &Game) {
-    let Some(newest) = game.trail.last() else {
-        return;
-    };
-    let ball = &game.ball;
-    // Up to the ball itself, which has moved on since.
-    let mut dots = game.trail.clone();
-    if newest.0.distance(ball.pos) > 1.0 {
-        dots.push((ball.pos, ball.height(), 0.0));
-    }
-    if dots.len() < 2 || dots.len() > 200 {
-        return;
-    }
-    let color = trail_color(ball);
+/// A band along the trail, this many balls wide, from one color near the ball to another
+/// at the far end.
+pub(crate) fn band(
+    dots: &[(Vec2, f32, f32)],
+    wake: &strikes::Wake,
+    wide: f32,
+    near: Color,
+    far: Color,
+) {
     let at = |n: usize| dots[n].0 - vec2(0.0, dots[n].1 * UP);
     let mut vertices = Vec::new();
     for (n, dot) in dots.iter().enumerate() {
-        let left = 1.0 - (dot.2 / gameplay::TRAIL).min(1.0);
+        let left = strikes::left(wake, dot.2);
         let way = at((n + 1).min(dots.len() - 1)) - at(n.saturating_sub(1));
-        let side = way.normalize_or_zero().perp() * BALL_R * 0.78 * left;
-        let shade = fade(color, left);
+        let side = way.normalize_or_zero().perp() * BALL_R * wide * left;
+        let shade = fade(mix(far, near, left), left);
         for p in [at(n) + side, at(n) - side] {
             vertices.push(Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, shade));
         }
@@ -549,6 +544,25 @@ fn draw_trail(game: &Game) {
             .collect(),
         texture: None,
     });
+}
+
+fn draw_trail(game: &Game) {
+    let Some(newest) = game.trail.last() else {
+        return;
+    };
+    let ball = &game.ball;
+    // Up to the ball itself, which has moved on since.
+    let mut dots = game.trail.clone();
+    let gap = newest.0.distance(ball.pos);
+    if ball.carrier.is_none() && gap > 1.0 && gap < 60.0 {
+        dots.push((ball.pos, ball.height(), newest.2.min(0.02)));
+    }
+    if dots.len() < 2 || dots.len() > 200 {
+        return;
+    }
+    strikes::draw_wake(game, &dots);
+    let wake = &game.wake;
+    band(&dots, wake, wake.wide, wake.near, wake.far);
 }
 
 // Where a high pass comes down, and what the selected player can do about it.
@@ -577,6 +591,7 @@ pub(crate) fn draw_in_play(game: &Game) {
     let ball = &game.ball;
     draw_landing(game);
     draw_trail(game);
+    strikes::draw(game);
     effects::draw_glow(game);
     let height = ball.height();
     let shade = Color::from_rgba(7, 22, 18, 105);
@@ -591,7 +606,7 @@ pub(crate) fn draw_in_play(game: &Game) {
     );
     // Closer to whoever is looking down on it.
     let r = BALL_R * (1.0 + 0.16 * height.min(2.2));
-    let at = ball.pos - vec2(0.0, height * UP);
+    let at = ball.pos - vec2(0.0, height * UP + strikes::hop(ball));
     draw_rolling(chosen(), at, r, game.spin, false);
     if let Some(fake) = &game.fake_ball {
         draw_yours(fake.pos, BALL_R, fake.pos.x * 0.1);

@@ -100,6 +100,8 @@ pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
     game.pressure += fill / dribbling * dt;
     if game.pressure >= max_pressure(&game.players[c]) {
         game.stats.teams[game.players[winner].side.idx()].pressure_wins += 1;
+        game.players[winner].slide_power = 0.0;
+        strikes::tackle(game, winner, c, 0.8);
         win_ball(game, winner, c);
     }
 }
@@ -142,6 +144,7 @@ fn begin_slide(game: &mut Game, i: usize, target: Vec2, power: f32) {
     p.slide_power = power;
     p.slide_timer = if p.has(Ability::JetSlide) { 0.40 } else { 0.30 };
     p.slide_cooldown = 1.20;
+    strikes::slide(game, i);
     game.cue(Cue::Slide);
     game.stats.teams[game.players[i].side.idx()].slides += 1;
 }
@@ -235,9 +238,11 @@ pub(crate) fn resolve_slides(game: &mut Game, dt: f32) {
             game.players[i].slide_timer = 0.0;
             if game.strain() >= zone {
                 game.stats.teams[side.idx()].slides_won += 1;
+                strikes::tackle(game, i, c, 1.0);
                 win_ball(game, i, c);
             } else {
                 // Not enough yet, but it knocked them off balance.
+                strikes::tackle(game, i, c, 0.55);
                 game.players[c].vel *= 0.3;
                 game.players[c].hit_scale = 0.2;
                 game.players[i].slide_cooldown = 0.60;

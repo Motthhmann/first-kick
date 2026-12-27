@@ -40,7 +40,6 @@ pub(crate) struct App {
     /// The computer match that plays behind the main menu.
     pub(crate) demo: Game,
     /// Which part of it is in view: 0 is the left end, 1 the right.
-    pub(crate) demo_view: f32,
     pub(crate) board: Board,
     /// What shows after the last match.
     pub(crate) after: After,
@@ -106,7 +105,6 @@ impl App {
             back: Screen::Menu,
             game: Game::start(&loadout, &settings, seed),
             demo: demo_match(&settings),
-            demo_view: 0.5,
             loadout,
             settings,
             board: Board::default(),
@@ -352,8 +350,6 @@ impl App {
             _ => {}
         }
         gameplay::update_game(&mut self.demo, Vec2::ZERO, false, dt);
-        let ball = (self.demo.ball.pos.x / W).clamp(0.0, 1.0);
-        self.demo_view += (ball - self.demo_view) * (dt * 1.2).min(1.0);
     }
 
     /// A match is over: counts what was done in it, and pays for it.

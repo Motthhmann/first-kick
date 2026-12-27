@@ -2,6 +2,35 @@
 
 1.2.0 and 1.3.0 were never released on their own. The 1.4.0 download has everything from all three.
 
+## 2.0.1.1
+
+**New**
+
+- **Tackles show their force.** A poor slide kicks up some dust. A strong one ploughs up the grass behind a red shock, and the ground shakes when it wins the ball. Getting ready for a slide shows it too.
+
+**Changed**
+
+- Everything from 2.0.1.0 is bigger: flames, trails, the flash at the boot, and charging.
+- Hard shots burst when they are stopped or hit the net, and good passes pop when they arrive.
+
+**Fixed**
+
+- **The blue ribbon of a fine pass hardly ever showed.** It needed more Pass than almost anybody has, and was gone as soon as the ball arrived. Now it starts at 7 and stays for a moment.
+- Strikers can hit a burning shot from their first match.
+
+## 2.0.1.0
+
+**New**
+
+- **Shots show their power.** Weak ones bobble and leave a faint streak. Better ones leave solid white with air rushing past. The hardest burn.
+- **Passes show their quality.** A poor passer makes the ball hop over the grass, a good one leaves a clean green line, and the best leave a blue ribbon.
+- **Charging shows it too**, in a smaller way.
+- It comes from the stats and cards of whoever does it, and works for the other team as well, so you can see who to close down.
+
+**Fixed**
+
+- **The match in the main menu fits beside the menu.** Both goals are always in view, with the score above.
+
 ## 2.0.0
 
 Leagues, an academy, skill paths, abilities on a key and opponents that think.

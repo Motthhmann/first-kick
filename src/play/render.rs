@@ -1147,6 +1147,7 @@ fn draw_aim(game: &Game) {
         let end = me.pos + direction * (70.0 + 70.0 * charge);
         draw_arrow(me.pos, end, 4.0 + 5.0 * charge, 20.0, color);
         draw_charge_bar(me.pos, charge, color);
+        strikes::draw_brace(me, charge);
         return;
     }
     let Some(kick) = planned_kick(game, cursor) else {
@@ -1196,6 +1197,9 @@ fn draw_aim(game: &Game) {
         let x = (kick.to.x - 60.0).min(W - 20.0 - text_width(&label, 22.0) * 0.5);
         draw_label(&label, x, (kick.to.y - 26.0).max(64.0), 22.0, color);
         draw_charge_bar(from, charge, color);
+        if game.ball.carrier == Some(game.selected) {
+            strikes::draw_charge(game.ball.pos, me, charge);
+        }
         return;
     };
     let color = Color::from_rgba(123, 255, 184, 255);
@@ -1376,6 +1380,7 @@ pub(crate) fn draw_pitch_and_players(game: &Game) {
     }
     gadget_art::draw_on_pitch(game);
     effects::draw_under(game);
+    strikes::draw_under(game);
     draw_decoys(game);
     // Whoever stands lower on the screen is in front, so hair and arms overlap well.
     let mut order: Vec<usize> = (0..game.players.len()).collect();

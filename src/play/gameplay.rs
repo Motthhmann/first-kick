@@ -61,6 +61,7 @@ fn score_goal(game: &mut Game, side: Side) {
         // Conceding earns no card: straight back to kick-off.
         game.next_phase = Phase::Playing;
     }
+    strikes::arrive(game, false);
     celebration::begin(game, side);
 }
 
@@ -94,6 +95,7 @@ fn credit_goal(game: &mut Game, side: Side, own_goal: bool) {
 }
 
 fn update_effects(game: &mut Game, dt: f32) {
+    strikes::update(game, dt);
     for popup in &mut game.popups {
         if let Some(i) = popup.player
             && let Some(p) = game.players.get(i)
@@ -330,17 +332,13 @@ pub(crate) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
     } else {
         move_ball(game, dt);
     }
-    leave_trail(game, dt);
+    leave_trail(game);
 }
 
-/// Seconds that a trail stays behind the ball.
+/// Seconds that an ordinary trail stays behind the ball.
 pub(crate) const TRAIL: f32 = 0.24;
 
-fn leave_trail(game: &mut Game, dt: f32) {
-    for dot in &mut game.trail {
-        dot.2 += dt;
-    }
-    game.trail.retain(|dot| dot.2 < TRAIL);
+fn leave_trail(game: &mut Game) {
     let way = game.ball.pos - game.spun_at;
     game.spun_at = game.ball.pos;
     // It did not roll there when it was put somewhere else.
@@ -348,9 +346,16 @@ fn leave_trail(game: &mut Game, dt: f32) {
         game.spin = balls::roll(game.spin, way);
     }
     let ball = &game.ball;
-    if ball.carrier.is_some() {
-        game.trail.clear();
-    } else if ball.vel.length() > 200.0 {
+    if ball.carrier.is_none() && ball.vel.length() > 200.0 {
+        game.wake = strikes::wake(ball, balls::warning(ball));
+        // Neither did it fly there.
+        if game
+            .trail
+            .last()
+            .is_some_and(|dot| dot.0.distance(ball.pos) > 90.0)
+        {
+            game.trail.clear();
+        }
         let last = game.trail.last();
         if last.is_none_or(|dot| dot.0.distance(ball.pos) > 7.0) {
             game.trail.push((ball.pos, ball.height(), 0.0));

@@ -141,8 +141,8 @@ fn playing_page(game: &Game) {
         "With the ball",
         &[
             "The ball leaves somewhere in the cone round your aim. More Shot or Pass makes it narrower, and pressure makes it wider.",
-            "High shots go over defenders, and sometimes over the bar.",
-            "A high ball can be headed once its trail turns yellow.",
+            "High shots go over defenders, and sometimes over the bar. A high ball can be headed once its trail turns yellow.",
+            "Hard shots burn, fine passes turn blue, strong slides red.",
             "You can pass back to your keeper. They clear it by themselves, but they can be tackled.",
         ],
     );

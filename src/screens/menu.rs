@@ -249,13 +249,14 @@ pub(crate) fn credits(app: &mut App) {
             "Contributor",
             "Claude, by Anthropic. This game was made with its support",
         ),
+        ("Tester", "xxhystericalxx"),
         ("Engine", "Macroquad, by not-fl3 and contributors"),
         ("Typeface", "Barlow, by Jeremy Tribby"),
         ("Looks and trophies", "Modelled in Sculta, or drawn in code"),
         ("Sounds", "Freesound contributors and Kenney"),
     ] {
         draw_text(what, 48.0, y, SMALL, MUTED);
-        y = paragraph(who, 48.0, y + 26.0, 380.0, 21.0, TEXT) + 22.0;
+        y = paragraph(who, 48.0, y + 25.0, 380.0, 21.0, TEXT) + 16.0;
     }
     let texts = [
         ("First Kick", include_str!("../../LICENSE")),

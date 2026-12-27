@@ -9,7 +9,7 @@ mod version;
 use play::{
     abilities, ai, balls, controls, cosmetics, costumes, diagnostics, dragons, dribble, duel,
     effects, gadget_art, gadgets, gameplay, grounds, headers, keeper, mind, passing, pen, pitches,
-    powers, render, rules, sound, wardrobe,
+    powers, render, rules, sound, strikes, wardrobe,
 };
 use run::{
     academy, bosses, cards, career, events, names, record, season, seed, settings, shouts, squad,
@@ -604,6 +604,8 @@ struct Ball {
     // Meant for a double made of light.
     to_light: bool,
     glow: Glow,
+    // How impressive the kick was, from 0 to 1. Only for the eye.
+    force: f32,
 }
 
 /// What the ball leaves behind it, besides air.
@@ -700,6 +702,7 @@ impl Default for Ball {
             shimmer: false,
             to_light: false,
             glow: Glow::None,
+            force: 0.,
         }
     }
 }
@@ -910,6 +913,9 @@ struct Game {
     heading: Option<Vec2>,
     // Where the ball has just been: the place, how high, and how long ago.
     trail: Vec<(Vec2, f32, f32)>,
+    // How it looks, and the kicks and tackles that still show.
+    wake: strikes::Wake,
+    strikes: Vec<strikes::Strike>,
     // How the ball lies, and where it was when that was worked out.
     spin: Quat,
     spun_at: Vec2,
@@ -1093,6 +1099,8 @@ impl Game {
             lights: Vec::new(),
             seen: Vec::new(),
             shake: 0.,
+            wake: Default::default(),
+            strikes: Vec::new(),
             ready_note: None,
             locked: Vec::new(),
             fixtures: teams::draw_fixtures(&seed),
@@ -1460,6 +1468,7 @@ impl Game {
             glow,
             ..Default::default()
         };
+        strikes::begin(self, i, kick.speed);
         if kick.shot {
             rules::happened(self, i, rules::Event::Shot);
         }
@@ -1608,6 +1617,9 @@ impl Game {
         }
         let passed = self.ball.carrier.is_none() && self.ball.aim_target == Some(player);
         self.players[player].feet = passed && from_teammate;
+        if self.ball.carrier.is_none() {
+            strikes::arrive(self, passed && from_teammate);
+        }
         self.pressure = 0.0;
         self.hold_time = 0.0;
         self.corner_time = 0.0;

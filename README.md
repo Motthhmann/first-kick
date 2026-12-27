@@ -16,6 +16,8 @@ Windows may warn about an unknown publisher because the game is not code-signed.
 
 Leagues, an academy, skill paths, abilities on a key, almost twice as many cards, and opponents that think. The [changelog](CHANGELOG.md) lists it all, and so does **What's new** in the main menu.
 
+**Since 2.0:** kicks and tackles show how good they are. A weak kick bobbles over the grass, a hard shot burns, a fine pass leaves a blue ribbon, and a strong tackle hits with a red shock.
+
 ## What is in it
 
 **Two ways to play**
@@ -118,6 +120,8 @@ Install [Rust](https://rustup.rs), then run `cargo run --release` in this folder
 Made by [motthhmann](https://github.com/motthhmann).
 
 Claude, by [Anthropic](https://www.anthropic.com), is a contributor. This project was made with its support, code and art included.
+
+Tested by xxhystericalxx.
 
 Written in Rust with [Macroquad](https://github.com/not-fl3/macroquad). Team looks, the wilder cards and the trophies modelled in [Sculta](https://github.com/wrong-nebula/sculta). Typeface: Barlow, under the SIL Open Font License. Sounds: public domain recordings from [Freesound](https://freesound.org) and [Kenney](https://kenney.nl), listed one by one in [SOUNDS.txt](assets/licences/SOUNDS.txt). Library licences are in [assets/licences](assets/licences).
 

@@ -24,4 +24,5 @@ pub(crate) mod powers;
 pub(crate) mod render;
 pub(crate) mod rules;
 pub(crate) mod sound;
+pub(crate) mod strikes;
 pub(crate) mod wardrobe;

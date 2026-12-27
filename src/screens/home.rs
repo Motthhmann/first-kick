@@ -13,18 +13,20 @@ use crate::*;
 const SIDE: f32 = 460.0;
 const LEFT: f32 = 48.0;
 const WIDE: f32 = SIDE - LEFT * 2.0;
+// Kept free above and below the match, for its score.
+const BAND: f32 = 72.0;
 
 pub(crate) const CHANGES: &str = include_str!("../../CHANGELOG.md");
 
 pub(crate) fn main_menu(app: &mut App) {
-    // The match behind the menu, moved over so its middle clears the panel.
+    // The match beside the menu, small enough to see both goals.
     let (scale, _) = fit_pitch(screen_width(), screen_height());
     let zoom = vec2(2.0 * scale / screen_width(), 2.0 * scale / screen_height());
-    // It is wider than the room beside the panel, so the view drifts with the ball.
-    let slide = (app.demo_view - 0.5) * SIDE;
+    let view = vec2(screen_width(), screen_height()) / scale;
+    let (small, middle) = beside_the_panel(view);
     let shifted = Camera2D {
-        target: vec2(W * 0.5 - SIDE * 0.5 + slide, H * 0.5),
-        zoom,
+        target: vec2(W, H) * 0.5 - (middle - vec2(W, H) * 0.5) / small,
+        zoom: zoom * small,
         ..Default::default()
     };
     let usual = Camera2D {
@@ -102,7 +104,7 @@ pub(crate) fn main_menu(app: &mut App) {
     cabinet(app);
     let version = version::GAME_VERSION;
     draw_text(&format!("Version {version}"), LEFT, H - 22.0, SMALL, MUTED);
-    caption(&app.demo);
+    scoreboard(&app.demo, middle, H * 0.5 * small);
 
     match go {
         _ if fresh => app.new_run(Seed::random()),
@@ -114,6 +116,15 @@ pub(crate) fn main_menu(app: &mut App) {
         Some(screen) => app.open(screen),
         None => {}
     }
+}
+
+/// How small the pitch has to be to fit next to the panel, and where its middle goes. The
+/// view is what the window shows, in the units everything is drawn in.
+fn beside_the_panel(view: Vec2) -> (f32, Vec2) {
+    let right = W * 0.5 + view.x * 0.5;
+    let room = vec2(right - SIDE - 16.0, view.y - 2.0 * BAND);
+    let small = (room.x / W).min(room.y / H);
+    (small, vec2((SIDE + right) * 0.5, H * 0.5))
 }
 
 /// A button with a line below its title. The one that carries the screen is yellow.
@@ -186,22 +197,26 @@ fn cabinet(app: &mut App) {
     }
 }
 
-fn caption(demo: &Game) {
-    let caption = format!(
-        "Computer match: {} {} - {} {}",
-        demo.team,
-        demo.score[0],
-        demo.score[1],
-        demo.opponent().name
-    );
-    let plate = Rect::new(
-        SIDE + 24.0,
-        H - 64.0,
-        text_width(&caption, 18.0) + 32.0,
-        36.0,
-    );
+// Who is playing, above the pitch.
+fn scoreboard(demo: &Game, middle: Vec2, half: f32) {
+    let y = middle.y - half - 24.0;
+    let score = format!("{} - {}", demo.score[0], demo.score[1]);
+    let wide = text_width(&score, 34.0) + 36.0;
+    let plate = Rect::new(middle.x - wide * 0.5, y - 32.0, wide, 44.0);
     round_rect(plate, 9.0, fade(BASE, 0.88));
-    draw_text(&caption, plate.x + 16.0, plate.y + 24.0, 18.0, SOFT);
+    draw_centered(&score, middle.x, y, 34.0, TEXT);
+    let names = [demo.team.as_str(), demo.opponent().name];
+    for (n, name) in names.into_iter().enumerate() {
+        let size = fit(name, 230.0, 24.0);
+        let long = text_width(name, size) + 28.0;
+        let x = if n == 0 {
+            plate.x - 8.0 - long
+        } else {
+            plate.x + wide + 8.0
+        };
+        round_rect(Rect::new(x, y - 26.0, long, 36.0), 9.0, fade(BASE, 0.88));
+        draw_text(name, x + 14.0, y - 1.0, size, SOFT);
+    }
 }
 
 // ---- What's new
@@ -315,6 +330,22 @@ pub(crate) fn news(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_match_beside_the_menu_shows_the_whole_pitch() {
+        for view in [
+            (1280.0, 800.0),
+            (1422.0, 800.0),
+            (1920.0, 800.0),
+            (1280.0, 1024.0),
+        ] {
+            let (small, middle) = beside_the_panel(vec2(view.0, view.1));
+            let half = vec2(W, H) * 0.5 * small;
+            assert!(small > 0.55 && middle.x - half.x > SIDE);
+            assert!(middle.x + half.x < (W + view.0) * 0.5);
+            assert!(half.y + BAND <= view.1 * 0.5 + 0.1);
+        }
+    }
 
     #[test]
     fn the_changelog_begins_with_this_version_and_every_part_says_something() {

@@ -164,6 +164,10 @@ The settings have a page for them, and a password. After that they are in the ma
 
 Players, Match and Thinking change a test match, which is a `Game` of its own with `test` set. `Lab` keeps the real run aside until you leave, and nothing in a test match is saved or counted. "Your real run" switches those pages to the run you are playing. Season, Academy and Unlocks always change the real one.
 
+## How kicks and tackles look
+
+`src/play/strikes.rs`. Every kick and tackle gets a `force` from 0 to 1, worked out from the stats and cards of whoever does it, and a little from the charge. It only changes what is drawn. Balls that already have a look of their own, like the ones from dragon cards, keep it.
+
 ## Sounds
 
 `src/play/sound.rs`. The match and the menus queue a `Cue`, and `LIBRARY` says which recordings belong to it and how loud they are. Files are Ogg Vorbis, stereo at 44.1 kHz, in `assets/sounds`. Where each came from is in `assets/licences/SOUNDS.txt`.
