@@ -12,8 +12,8 @@ use play::{
     powers, render, rules, sound, strikes, wardrobe,
 };
 use run::{
-    academy, bosses, cards, career, events, names, record, season, seed, settings, shouts, squad,
-    synergies, teams, traits, unlocks, upgrades, worlds,
+    academy, bosses, cards, career, cup, events, names, record, season, seed, settings, shouts,
+    squad, synergies, teams, traits, unlocks, upgrades, worlds,
 };
 use screens::{
     album, app, campaign, celebration, club, concede_scenes, debug, debug_career, debug_match,

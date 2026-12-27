@@ -3,6 +3,7 @@ pub(crate) mod academy;
 pub(crate) mod bosses;
 pub(crate) mod cards;
 pub(crate) mod career;
+pub(crate) mod cup;
 pub(crate) mod events;
 pub(crate) mod names;
 pub(crate) mod record;

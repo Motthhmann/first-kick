@@ -1,6 +1,7 @@
 //! The game around the match: which screen is open, the run in progress and the
 //! options that carry over between them.
 use crate::career::Career;
+use crate::cup::Cup;
 use crate::results::{After, Go};
 use crate::season::{Saved, Season};
 use crate::seed::Seed;
@@ -99,11 +100,12 @@ impl App {
         let seed = Seed::random();
         let loadout = named(&loadout, &seed);
         balls::choose(settings.ball);
+        let cup = career.cup.as_ref().and_then(|c| c.game(&settings));
         Self {
             ui: Ui::default(),
             screen: Screen::Menu,
             back: Screen::Menu,
-            game: Game::start(&loadout, &settings, seed),
+            game: cup.unwrap_or_else(|| Game::start(&loadout, &settings, seed)),
             demo: demo_match(&settings),
             loadout,
             settings,
@@ -160,6 +162,9 @@ impl App {
         self.loadout = named(&self.loadout, &seed);
         self.game = Game::start(&self.loadout, &self.settings, seed);
         self.board = Board::default();
+        if self.career.cup.take().is_some() {
+            self.career.save();
+        }
         self.open(Screen::Match);
     }
 
@@ -192,7 +197,8 @@ impl App {
 
     /// Whether there is a cup run to go on with.
     pub(crate) fn cup_in_progress(&self) -> bool {
-        self.cup().is_some_and(Game::in_progress)
+        // One that was closed during its first match waits on the team sheet again.
+        self.career.cup.is_some() || self.cup().is_some_and(Game::in_progress)
     }
 
     /// "Quarter-final against Cloud Nine".
@@ -280,6 +286,14 @@ impl App {
             self.career.season = Some(Saved::of(season, &self.game));
         }
         self.career.save();
+    }
+
+    /// Writes down where the cup run stands, or that it is over.
+    pub(crate) fn keep_cup(&mut self) {
+        if !self.in_season() && !self.game.test {
+            self.career.cup = Cup::of(&self.game);
+            self.career.save();
+        }
     }
 
     /// Whoever played goes back to the academy, and is done playing.
@@ -378,7 +392,9 @@ impl App {
         };
         unlocks::apply(&self.career);
         self.game.locked = upgrades::locked();
-        if self.career.season.is_some() {
+        if !self.in_season() {
+            self.keep_cup();
+        } else if self.career.season.is_some() {
             self.keep_season();
         } else {
             self.career.save();
@@ -457,6 +473,11 @@ impl App {
         if self.game.phase == Phase::Route {
             // Somebody just got a card.
             self.keep_season();
+        }
+        let next = self.game.phase == Phase::TeamSheet && self.game.stage > 1;
+        let ended = self.game.phase == Phase::Summary && self.career.cup.is_some();
+        if next || ended {
+            self.keep_cup();
         }
     }
 

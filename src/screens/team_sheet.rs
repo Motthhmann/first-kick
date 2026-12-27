@@ -56,13 +56,13 @@ pub(crate) fn swap_places(app: &mut App, a: usize, b: usize) {
 }
 
 /// Who plays and as what is settled once a season sets off, or once the first card of a
-/// cup run is dealt.
+/// cup run is dealt or the run was closed and opened again.
 fn choosing(app: &App) -> bool {
     let cards = app.game.players[..5].iter().any(|p| !p.cards.is_empty());
     if app.in_season() {
         app.game.phase == Phase::Signing
     } else {
-        app.game.stage == 1 && !cards
+        app.game.stage == 1 && !cards && app.career.cup.is_none()
     }
 }
 
@@ -111,6 +111,7 @@ pub(crate) fn show(app: &mut App) {
         if signing {
             app.set_off();
         } else {
+            app.keep_cup();
             app.game.kick_off();
             app.ui.reset();
         }
