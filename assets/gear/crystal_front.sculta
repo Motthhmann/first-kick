@@ -1,0 +1,6 @@
+cushion = sphere(0.66, segs=56) | scale(1.05,1,0.30) | move(0,0,0.84) | cut(box(4,4,2,at=(0,0,-0.22))) | mat("cushion", color=(0.44,0.22,0.60), roughness=0.8)
+cord = torus(0.66,0.055, segs=60) | move(0,0,0.84) | mat("cord", color=(0.98,0.78,0.30), metallic=0.4, roughness=0.3)
+tassels = [cone(0.09,0.03,0.24,segs=20) | move(0.72*s,-0.1,0.70) for s in [-1,1]] | mat("tassels", color=(0.98,0.78,0.30), metallic=0.3, roughness=0.4)
+ring = torus(0.35,0.075, segs=56) | move(0,0,1.02) | mat("ring", color=(0.98,0.78,0.30), metallic=0.5, roughness=0.2)
+claws = [tube([(0.34*s,-0.20,1.02),(0.44*s,-0.30,1.12),(0.46*s,-0.32,1.24),(0.42*s,-0.32,1.34)], r=0.045) for s in [-1,1]] | mat("claws", color=(0.98,0.78,0.30), metallic=0.5, roughness=0.2)
+ball = sphere(0.52, segs=72) | move(0,0,1.44) | mat("ball", color=(0.58,0.70,1.0), roughness=0.02)

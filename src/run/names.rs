@@ -25,6 +25,16 @@ pub(crate) fn draw(stream: &RandGenerator, taken: &[&str]) -> &'static str {
     }
 }
 
+/// A name from the save file. One that is on none of the lists is kept, if it could be one.
+pub(crate) fn known(name: &str) -> Option<&'static str> {
+    if let Some(name) = NAMES.iter().flatten().find(|n| **n == name) {
+        return Some(name);
+    }
+    let usable = !name.is_empty() && name.len() <= 12 && name.chars().all(char::is_alphanumeric);
+    // Once per name when the game starts, and never again.
+    usable.then(|| &*Box::leak(name.to_owned().into_boxed_str()))
+}
+
 /// The longest a team's name can be, so it fits next to the score.
 pub(crate) const LONGEST_CLUB: usize = 18;
 

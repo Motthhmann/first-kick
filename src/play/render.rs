@@ -1,5 +1,5 @@
 //! Draws a match: the pitch, the players in their kits, the HUD and the aim cues.
-use crate::abilities::{DECOY_LIFE, evolution};
+use crate::abilities::DECOY_LIFE;
 use crate::ai::nrm;
 use crate::controls::{next_player, planned_kick, teammate_has_ball};
 use crate::cosmetics::{Leg, Slot, draw_leg, draw_on_body, draw_over, worn};
@@ -13,7 +13,6 @@ use crate::ui::{
     ACCENT, BASE, GOOD, HOVER, LINE, MUTED, PANEL, SOFT, TEXT, draw_centered, draw_label,
     draw_right, draw_text, fade, round_line, round_rect, text_width,
 };
-use crate::upgrades::title_of;
 use crate::*;
 
 // Each layout is defined once and used for both drawing and clicking.
@@ -51,6 +50,16 @@ thread_local! {
 const KIT_COLUMNS: usize = teams::TEAMS.len() + 2;
 
 fn draw_layer(kit: usize, layer: Layer, center: Vec2, radius: f32, tint: Color) {
+    if let Some(boss) = kit.checked_sub(teams::DRAWN_KITS) {
+        match layer {
+            // A plain body in their colour, and everything else on top of it.
+            Layer::Body => draw_layer(0, layer, center, radius, bosses::BOSSES[boss].color),
+            Layer::Behind | Layer::Front => {
+                costumes::draw(boss, center, radius, matches!(layer, Layer::Behind));
+            }
+        }
+        return;
+    }
     KITS.with(|sheets| {
         let small = radius * fit_pitch(screen_width(), screen_height()).0 < 40.0;
         let sheet = &sheets[if small { 0 } else { 1 }];
@@ -137,7 +146,8 @@ fn draw_figure(p: &Player, center: Vec2, radius: f32, turn: f32, number: bool) {
     draw_layer(p.kit, Layer::Front, center, radius, WHITE);
     draw_over(p, center, radius, width > 0.05);
     if number || width < 0.0 {
-        let ink = if p.kit == 0 {
+        let dark = worn(p, Slot::Back).is_some_and(|c| c.title == "Dragon of Darkness");
+        let ink = if p.kit == 0 && !dark {
             Color::from_hex(0x0f201f)
         } else {
             WHITE
@@ -156,13 +166,21 @@ fn draw_figure(p: &Player, center: Vec2, radius: f32, turn: f32, number: bool) {
 pub(crate) fn draw_team_face(team: usize, center: Vec2, radius: f32) {
     let stats = Stats::field();
     let mut p = Player::new("", 0, Side::Away, PlayerRole::Striker, stats);
-    p.kit = team + 1;
+    p.kit = teams::kit_of(team);
     draw_behind(&p, center, radius);
     draw_figure(&p, center, radius, 0.0, false);
 }
 
+/// Somebody without anything their cards gave them, where there is no room for more.
+fn draw_shirt(p: &Player, center: Vec2, radius: f32) {
+    let mut plain = Player::new(p.name, p.number, p.side, p.role, p.stats);
+    plain.kit = p.kit;
+    draw_portrait(&plain, center, radius);
+}
+
 /// A still picture of a player for menus and tables.
 pub(crate) fn draw_portrait(p: &Player, center: Vec2, radius: f32) {
+    let radius = radius * cosmetics::snug(p);
     draw_behind(p, center, radius);
     if worn(p, Slot::Legs).is_some() {
         draw_standing_legs(p, center, radius);
@@ -187,27 +205,13 @@ pub(crate) fn draw_pitch_lines(area: Rect, shown: f32) {
     round_line(area, 14.0, 2.0, line);
 }
 
-fn draw_pitch(w: f32, h: f32) {
-    let grass_a = Color::from_rgba(31, 104, 67, 255);
-    let grass_b = Color::from_rgba(35, 115, 72, 255);
-    clear_background(Color::from_rgba(15, 51, 38, 255));
+/// The lines every pitch has, whatever it is painted on.
+pub(crate) fn draw_markings(line: Color) {
+    let (w, h) = (W, H);
     let left = 32.;
     let top = 34.;
     let width = w - 64.;
     let height = h - 68.;
-    draw_rectangle(left, top, width, height, grass_a);
-    for n in 0..10 {
-        if n % 2 == 0 {
-            draw_rectangle(
-                left + width * n as f32 / 10.,
-                top,
-                width / 10.,
-                height,
-                grass_b,
-            );
-        }
-    }
-    let line = Color::from_rgba(226, 243, 222, 155);
     draw_rectangle_lines(left, top, width, height, 2., line);
     draw_line(w * 0.5, top, w * 0.5, h - top, 2., line);
     draw_circle_lines(w * 0.5, h * 0.5, h * 0.13, 2., line);
@@ -239,6 +243,10 @@ fn draw_pitch(w: f32, h: f32) {
         2.,
         line,
     );
+}
+
+pub(crate) fn draw_goals() {
+    let (w, h, left) = (W, H, 32.0);
     let mouth = h * 0.30;
     let goal_depth = 30.0;
     let goal_top = h * 0.5 - mouth * 0.5;
@@ -677,6 +685,19 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
         draw_circle_lines(p.pos.x, y, r + 6., 3., Color::from_rgba(255, 240, 151, 230));
     }
     let center = vec2(p.pos.x, y);
+    if p.using(powers::Power::Vanish) {
+        // Yours stay visible enough to play with.
+        let seen = if p.side == Side::Home { 0.55 } else { 0.14 };
+        draw_poly_lines(center.x, center.y, 40, r, 0.0, 2.0, fade(WHITE, seen));
+        draw_circle(center.x, center.y, r, fade(WHITE, seen * 0.22));
+        for side in [-5.6, 5.6] {
+            draw_circle(center.x + side, center.y - 4.0, 2.6, fade(WHITE, seen));
+        }
+        return;
+    }
+    if selected < 10 {
+        effects::draw_lift(p, center, r);
+    }
     draw_behind(p, center, r);
     draw_legs(p, idx, center, r, carrier == Some(idx));
     let spinning = p.dribble_timer > 0.0;
@@ -697,6 +718,7 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
     }
     if yours && selected < 10 && idx != selected {
         draw_stamina(p, center, r, false);
+        effects::draw_power(p, center, r, false);
     }
     if p.dive_timer > 0.0 {
         let direction = nrm(p.dive_dir);
@@ -733,41 +755,34 @@ fn draw_player(p: &Player, idx: usize, selected: usize, carrier: Option<usize>, 
     }
 }
 
-/// An ability with its progress toward evolving.
-pub(crate) fn ability_line(p: &Player, ability: Ability) -> String {
-    let title = title_of(ability);
-    match evolution(ability).filter(|e| !p.has(e.into)) {
-        Some(goal) => {
-            let done = p.feats.iter().find(|(a, _)| *a == ability);
-            let done = done.map_or(0, |(_, count)| (*count).min(goal.feats));
-            format!("{title}  {done}/{}", goal.feats)
+/// The paths somebody has in play, with what is left of them right now.
+fn cards_now(p: &Player) -> Vec<(usize, String)> {
+    let mut paths = paths::sorted(p);
+    paths.retain(|n| !upgrades::is_resting(p, *n));
+    let line = |n: &usize| {
+        let card = &p.cards[*n];
+        match card.ability.and_then(|a| gadget_art::left_of(p, a)) {
+            Some(left) => format!("{}  {left}", card.title),
+            None => card.title.to_owned(),
         }
-        None => title.to_owned(),
-    }
-}
-
-/// The same with what is left of it right now, for during a match.
-fn ability_now(p: &Player, ability: Ability) -> String {
-    let line = ability_line(p, ability);
-    match gadget_art::left_of(p, ability) {
-        Some(left) => format!("{line}  {left}"),
-        None => line,
-    }
+    };
+    paths.iter().map(|n| (*n, line(n))).collect()
 }
 
 pub(crate) fn quality_color(quality: u8) -> Color {
     match quality {
-        1 => Color::from_rgba(188, 206, 198, 255),
+        0 | 1 => Color::from_rgba(188, 206, 198, 255),
         2 => Color::from_rgba(112, 190, 255, 255),
         3 => Color::from_rgba(204, 140, 255, 255),
-        _ => Color::from_rgba(255, 200, 84, 255),
+        4 => Color::from_rgba(255, 200, 84, 255),
+        _ => Color::from_rgba(255, 122, 92, 255),
     }
 }
 
-// Abilities of whoever is under the cursor, so opponents can be read too.
+// Cards of whoever is under the cursor, so opponents can be read too.
 fn draw_ability_tooltip(game: &Game) {
     let cursor = cursor_on_pitch();
-    let known = |p: &Player| p.side == Side::Away || !p.abilities.is_empty();
+    let known = |p: &Player| p.side == Side::Away || !p.cards.is_empty();
     let under = |p: &&Player| p.pos.distance(cursor) < PLAYER_R * 1.6 && known(p);
     let Some(p) = game
         .players
@@ -777,8 +792,9 @@ fn draw_ability_tooltip(game: &Game) {
     else {
         return;
     };
-    let lines: Vec<String> = p.abilities.iter().map(|a| ability_now(p, *a)).collect();
-    let height = 60.0 + 24.0 * lines.len() as f32;
+    let lines = cards_now(p);
+    let born = p.person.trait_names().replace('+', ", ");
+    let height = if born.is_empty() { 60.0 } else { 84.0 } + 24.0 * lines.len() as f32;
     let x = (p.pos.x + 30.0).min(W - 250.0);
     let y = (p.pos.y - height - 10.0).max(40.0);
     let area = Rect::new(x, y, 240.0, height);
@@ -787,8 +803,13 @@ fn draw_ability_tooltip(game: &Game) {
     draw_text(p.name, x + 12.0, y + 26.0, 22.0, side_color(game, p.side));
     draw_role_badge(p.role, vec2(x + 20.0, y + 41.0), 7.0);
     draw_text(archetype(p.role).name, x + 36.0, y + 47.0, 18.0, SOFT);
-    for (row, line) in lines.iter().enumerate() {
-        draw_text(line, x + 12.0, y + 69.0 + row as f32 * 24.0, 19.0, WHITE);
+    for (row, (n, line)) in lines.iter().enumerate() {
+        let color = quality_color(p.cards[*n].quality);
+        draw_text(line, x + 12.0, y + 69.0 + row as f32 * 24.0, 19.0, color);
+    }
+    if !born.is_empty() {
+        let size = stage::fit(&born, 216.0, 18.0);
+        draw_text(&born, x + 12.0, y + height - 13.0, size, MUTED);
     }
 }
 
@@ -819,27 +840,28 @@ fn draw_team_name(name: &str, x: f32, right: bool, color: Color) {
     }
 }
 
-// Where the abilities of the selected player are listed, while they are.
-fn own_abilities(game: &Game) -> Option<Rect> {
+// Where the cards of the selected player are listed, while they are.
+fn own_cards(game: &Game) -> Option<Rect> {
     let p = &game.players[game.selected];
-    let height = 14.0 + 23.0 * p.abilities.len() as f32;
+    let count = cards_now(p).len();
+    let height = 14.0 + 23.0 * count as f32;
     let near = |at: Vec2| at.x < 290.0 && at.y < 70.0 + height;
-    let clear = !p.abilities.is_empty() && !near(p.pos) && !near(game.ball.pos);
+    let clear = count > 0 && !near(p.pos) && !near(game.ball.pos);
     clear.then(|| Rect::new(8.0, 38.0, 220.0, height))
 }
 
-/// What the abilities in that list do, while the mouse is on them.
+/// What the cards in that list do, while the mouse is on them.
 pub(crate) fn explain_hud(ui: &mut ui::Ui, game: &Game) {
-    let Some(area) = own_abilities(game) else {
+    let Some(area) = own_cards(game) else {
         return;
     };
     if game.phase != Phase::Playing || game.paused || game.aim {
         return;
     }
     let p = &game.players[game.selected];
-    for (row, ability) in p.abilities.iter().enumerate() {
+    for (row, (n, _)) in cards_now(p).iter().enumerate() {
         let line = Rect::new(area.x, 43.0 + row as f32 * 23.0, area.w, 23.0);
-        ui.explain(line, || tips::of_ability(p, *ability));
+        ui.explain(line, || tips::of_owned(p, *n));
     }
 }
 
@@ -850,8 +872,8 @@ fn draw_hud(game: &Game) {
         round_rect(Rect::new(x, 2.0, width, 30.0), 8.0, fade(BASE, 0.93));
     };
     strip(x - 238.0, 476.0);
-    draw_portrait(&game.players[0], vec2(x - 220.0, 17.0), 10.0);
-    draw_portrait(&game.players[5], vec2(x + 216.0, 18.0), 10.0);
+    draw_shirt(&game.players[0], vec2(x - 220.0, 17.0), 11.0);
+    draw_shirt(&game.players[5], vec2(x + 216.0, 18.0), 10.0);
     let away = game.opponent();
     draw_team_name(&game.team, x - 200.0, false, home_color());
     draw_team_name(away.name, x + 192.0, true, away.color);
@@ -875,12 +897,17 @@ fn draw_hud(game: &Game) {
     let bar = if stamina > 0.3 { GOOD } else { ui::BAD };
     let after = 32.0 + text_width(p.name, 21.0);
     ui::meter(after, 14.0, 216.0 - after, stamina, bar);
-    // Their abilities hang below it, out of the way when play comes near.
-    if let Some(area) = own_abilities(game) {
+    // Their cards hang below it, out of the way when play comes near.
+    if let Some(area) = own_cards(game) {
         round_rect(area, 8.0, fade(BASE, 0.80));
-        for (row, ability) in p.abilities.iter().enumerate() {
+        for (row, (n, line)) in cards_now(p).iter().enumerate() {
             let y = 61.0 + row as f32 * 23.0;
-            draw_text(&ability_now(p, *ability), 20.0, y, 19.0, quality_color(3));
+            let card = &p.cards[*n];
+            draw_text(line, 20.0, y, 19.0, quality_color(card.quality));
+            if card.power.is_some() {
+                let ready = p.power_wait <= 0.0;
+                paths::small_key("F", vec2(area.x + area.w - 18.0, y - 6.0), 9.0, ready);
+            }
         }
     }
 
@@ -902,6 +929,7 @@ fn draw_hud(game: &Game) {
         return;
     }
     // What the mouse does right now, instead of every control at once.
+    let ready = p.power.is_some() && p.power_wait <= 0.0;
     let help = if game.ball.carrier == Some(game.selected) {
         "Left click: point at the goal to shoot, anywhere else to pass there      Q: send a teammate there      Hold Space: kick it high      Right click: skill move"
     } else if teammate_has_ball(game) {
@@ -909,8 +937,30 @@ fn draw_hud(game: &Game) {
     } else {
         "Hold right click, then let go: power tackle      E: switch player      Shift: sprint"
     };
+    let help = match p.power.filter(|_| ready) {
+        Some(power) => format!("{help}      F: {}", powers::title(power)),
+        None => help.to_owned(),
+    };
     draw_rectangle(0., H - 34., W, 34., fade(BASE, 0.88));
-    draw_centered(help, x, H - 11., 20., SOFT);
+    let size = stage::fit(&help, W - 32.0, 20.0);
+    draw_centered(&help, x, H - 11., size, SOFT);
+}
+
+// Says that an ability is back, over the middle of the pitch where eyes pass anyway.
+fn draw_ready_note(game: &Game) {
+    let Some((text, name, left)) = &game.ready_note else {
+        return;
+    };
+    let seen = (left * 3.0).min(1.0) * ((2.2 - left) * 6.0).clamp(0.0, 1.0);
+    let line = format!("{name}: {text}");
+    let width = text_width(&line, 20.0) + 58.0;
+    let area = Rect::new((W - width) * 0.5, 42.0 - 8.0 * (1.0 - seen), width, 34.0);
+    round_rect(area, 17.0, fade(BASE, 0.90 * seen));
+    let key = Rect::new(area.x + 8.0, area.y + 6.0, 22.0, 22.0);
+    round_rect(key, 6.0, fade(ACCENT, seen));
+    let ink = fade(Color::from_hex(0x171a10), seen);
+    draw_centered("F", key.x + 11.0, key.y + 17.0, 19.0, ink);
+    draw_text(&line, area.x + 40.0, area.y + 24.0, 20.0, fade(TEXT, seen));
 }
 
 fn draw_arrow(from: Vec2, to: Vec2, width: f32, head: f32, color: Color) {
@@ -1003,7 +1053,13 @@ fn draw_runs(game: &Game) {
             continue;
         };
         let p = &game.players[i];
-        let color = Color::from_rgba(150, 214, 255, 255);
+        // What the other side is up to is for you to find out.
+        if p.side == Side::Away && !game.show_stats {
+            continue;
+        }
+        // Runs they came up with themselves are drawn thinner, without a flag.
+        let sent = run.kind == RunKind::Sent;
+        let color = Color::from_rgba(150, 214, 255, if sent { 255 } else { 150 });
         let time = get_time() as f32;
         if p.pos.distance(run.to) > 50.0 {
             // Dashes that move the way they run.
@@ -1017,6 +1073,9 @@ fn draw_runs(game: &Game) {
                 let back = at - nrm(way) * 4.0;
                 draw_triangle(tip, back + side, back - side, fade(color, 0.85));
             }
+        }
+        if !sent {
+            continue;
         }
         // A flag on the spot.
         let (x, y) = (run.to.x, run.to.y);
@@ -1103,6 +1162,13 @@ fn draw_aim(game: &Game) {
         return;
     }
     let from = me.pos;
+    if kick.to_light {
+        let color = Color::from_hex(0xfff2b0);
+        draw_circle_lines(kick.to.x, kick.to.y, 27.0, 3.0, color);
+        draw_path(from, kick.to - nrm(kick.to - from) * 30.0, 0.0, 4.5, color);
+        draw_label("One-two", kick.to.x, kick.to.y - 40.0, 20.0, color);
+        return;
+    }
     let Some(i) = kick.receiver else {
         // From pale yellow to red as the shot charges.
         let charge = game.charge;
@@ -1301,13 +1367,15 @@ pub(crate) fn stat_list(p: &Player) -> [(UpgradeStat, &'static str, f32); 10] {
 
 /// The pitch, the players and the ball, without any interface on top.
 pub(crate) fn draw_pitch_and_players(game: &Game) {
-    draw_pitch(W, H);
-    if game.is_final() {
+    clear_background(Color::from_hex(game.ground.world().around));
+    pitches::draw_under(&game.ground, true);
+    if game.is_final() && game.season.is_none() {
         // Painted on the grass for the occasion.
         let paint = Color::new(1.0, 1.0, 1.0, 0.20);
-        gadget_art::draw_still_cup(vec2(W * 0.5, H * 0.5), 124.0, paint);
+        gadget_art::draw_trophy(None, vec2(W * 0.5, H * 0.5), 124.0, paint);
     }
     gadget_art::draw_on_pitch(game);
+    effects::draw_under(game);
     draw_decoys(game);
     // Whoever stands lower on the screen is in front, so hair and arms overlap well.
     let mut order: Vec<usize> = (0..game.players.len()).collect();
@@ -1335,9 +1403,12 @@ pub(crate) fn draw_pitch_and_players(game: &Game) {
         }
     }
     gadget_art::draw_over_players(game);
+    effects::draw_over(game);
     if let Some(p) = game.players.get(selected) {
         // On top of whoever is close, so it is never hidden.
-        draw_stamina(p, p.pos, PLAYER_R * archetype(p.role).size, true);
+        let radius = PLAYER_R * archetype(p.role).size;
+        draw_stamina(p, p.pos, radius, true);
+        effects::draw_power(p, p.pos, radius, true);
     }
     if game.possession_grace > 0.0
         && let Some(i) = game.grace_carrier
@@ -1355,11 +1426,16 @@ pub(crate) fn draw_pitch_and_players(game: &Game) {
         );
     }
     balls::draw_in_play(game);
+    pitches::draw_over(&game.ground);
     gadget_art::draw_ice(game);
 }
 
 pub(crate) fn draw_game(game: &Game) {
-    draw_pitch_and_players(game);
+    // A hard knock makes the whole ground jump.
+    let jolt = game.shake.min(0.5) * 22.0;
+    let time = get_time() as f32;
+    let off = vec2((time * 71.0).sin(), (time * 93.0).cos()) * jolt;
+    placed(off, 0.0, Vec2::ONE, || draw_pitch_and_players(game));
     if game.match_speed < 1.0 {
         draw_rectangle(0.0, 0.0, W, H, Color::from_rgba(60, 90, 170, 45));
     }
@@ -1373,6 +1449,7 @@ pub(crate) fn draw_game(game: &Game) {
     }
     draw_aim(game);
     draw_toast(game);
+    draw_ready_note(game);
     draw_effects(game);
     draw_pressure_bar(game);
     draw_ability_tooltip(game);

@@ -1,6 +1,7 @@
-//! Your five: archetypes, formations, item slots and the line-up a run starts with.
-//! A new archetype, formation or item is one more entry in the tables below.
+//! Your five: archetypes, formations and the line-up a run starts with. Who somebody is
+//! comes from `traits::Person`; an archetype adds to that here and takes away there.
 use crate::seed::Seed;
+use crate::traits::{AVERAGE, NATURE, Person};
 use crate::*;
 use UpgradeStat as S;
 
@@ -16,7 +17,7 @@ pub(crate) struct Archetype {
     start: fn(&mut Player),
     pub(crate) favours: &'static [UpgradeStat],
     // Shirt numbers, for the first, second, third and fourth of them in a squad.
-    numbers: [usize; 4],
+    pub(crate) numbers: [usize; 4],
     /// How much a computer player wants to be near the other goal.
     pub(crate) eager: f32,
     /// Drawn this much larger or smaller than usual, so builds can be told apart.
@@ -26,6 +27,7 @@ pub(crate) struct Archetype {
 
 /// What the ten stats of every archetype add up to. They only differ in where it goes, so
 /// whoever is brilliant at one thing pays for it somewhere else.
+#[cfg(test)]
 pub(crate) const BASE_TOTAL: f32 = 45.0;
 
 pub(crate) const ARCHETYPES: [Archetype; 10] = [
@@ -152,6 +154,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
 ];
 
 /// The same for the nine stats a keeper makes use of.
+#[cfg(test)]
 pub(crate) const KEEPER_TOTAL: f32 = 56.0;
 
 pub(crate) const KEEPERS: [Archetype; 4] = [
@@ -222,11 +225,35 @@ impl Archetype {
     }
 }
 
+thread_local! {
+    static SHUT: std::cell::RefCell<Vec<(PlayerRole, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Classes that still have to be earned, and how.
+pub(crate) fn shut(roles: Vec<(PlayerRole, String)>) {
+    SHUT.set(roles);
+}
+
+pub(crate) fn is_open(role: PlayerRole) -> bool {
+    SHUT.with_borrow(|s| s.iter().all(|(r, _)| *r != role))
+}
+
+pub(crate) fn how_to_open(role: PlayerRole) -> String {
+    let of = |s: &Vec<(PlayerRole, String)>| s.iter().find(|(r, _)| *r == role).cloned();
+    SHUT.with_borrow(of).map_or(String::new(), |(_, how)| how)
+}
+
 pub(crate) fn archetype(role: PlayerRole) -> &'static Archetype {
     static ALL: [Archetype; 10] = ARCHETYPES;
     static GOAL: [Archetype; 4] = KEEPERS;
     let known = ALL.iter().chain(&GOAL).find(|a| a.role == role);
     known.unwrap_or(&GOAL[0])
+}
+
+pub(crate) fn by_name(name: &str) -> Option<&'static Archetype> {
+    let mut all = ARCHETYPES.iter().chain(&KEEPERS);
+    all.find(|a| a.name == name).map(|a| archetype(a.role))
 }
 
 /// Places in the squad. A player's index, modulo five, is where they play.
@@ -271,25 +298,16 @@ pub(crate) const FORMATIONS: [Formation; 5] = [
     },
 ];
 
-/// Something a player wears for a whole run. None exist yet: add entries to `ITEMS`
-/// and they show up in the squad screen's slots.
-#[allow(dead_code)]
-pub(crate) struct Item {
-    pub(crate) name: &'static str,
-    pub(crate) detail: &'static str,
-    pub(crate) apply: fn(&mut Player),
-}
-
-pub(crate) const ITEMS: &[Item] = &[];
-pub(crate) const ITEM_SLOTS: usize = 2;
-pub(crate) type Slots = [Option<usize>; ITEM_SLOTS];
-
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Member {
-    pub(crate) name: &'static str,
+    /// Their number in the academy, or 0 for somebody who only plays in the cup.
+    pub(crate) id: u32,
+    pub(crate) person: Person,
     pub(crate) role: PlayerRole,
-    pub(crate) items: Slots,
 }
+
+/// How often somebody can be sent home for somebody else before a run.
+pub(crate) const REDRAWS: usize = 3;
 
 /// What the squad screen edits and the next run starts from.
 #[derive(Clone, PartialEq, Debug)]
@@ -299,6 +317,8 @@ pub(crate) struct Loadout {
     pub(crate) formation: usize,
     /// Front, left, right, back and the keeper.
     pub(crate) squad: [Member; 5],
+    /// How many have been swapped for somebody else since the seed drew them.
+    pub(crate) redrawn: usize,
 }
 
 impl Default for Loadout {
@@ -315,21 +335,29 @@ impl Default for Loadout {
             team: String::new(),
             formation: 0,
             squad: std::array::from_fn(|i| Member {
-                name: names[i],
+                id: 0,
+                person: Person::plain(names[i]),
                 role: roles[i],
-                items: [None; ITEM_SLOTS],
             }),
+            redrawn: 0,
         }
     }
 }
 
 impl Loadout {
     /// Every run is played by five new people. The seed decides who.
-    pub(crate) fn rename_all(&mut self, seed: &Seed) {
-        let stream = seed.stream("names", 0);
+    pub(crate) fn draw_people(&mut self, seed: &Seed) {
+        let stream = seed.stream("people", 0);
+        self.redrawn = 0;
         for place in 0..5 {
-            let taken: Vec<&str> = self.squad[..place].iter().map(|m| m.name).collect();
-            self.squad[place].name = names::draw(&stream, &taken);
+            let taken: Vec<&str> = self.squad[..place].iter().map(|m| m.person.name).collect();
+            let name = names::draw(&stream, &taken);
+            let member = &mut self.squad[place];
+            member.person = Person::random(&stream, name, 0);
+            // A line-up from an older version can have classes that are locked now.
+            if !is_open(member.role) {
+                member.role = academy::best_open(&member.person, place == 4);
+            }
         }
     }
 
@@ -349,11 +377,18 @@ impl Loadout {
         self.team = short.trim_end().to_owned();
     }
 
-    /// Another name for one of them, picked at random.
-    pub(crate) fn rename(&mut self, place: usize) {
-        let taken = self.squad.map(|m| m.name);
-        let stream = Seed::random().stream("name", place);
-        self.squad[place].name = names::draw(&stream, &taken);
+    /// Sends one of them home. The seed decides who comes instead, and it only has so
+    /// many to offer.
+    pub(crate) fn redraw(&mut self, place: usize, seed: &Seed) -> bool {
+        if self.redrawn >= REDRAWS {
+            return false;
+        }
+        self.redrawn += 1;
+        let taken: Vec<&str> = self.squad.iter().map(|m| m.person.name).collect();
+        let stream = seed.stream("somebody else", self.redrawn);
+        let name = names::draw(&stream, &taken);
+        self.squad[place].person = Person::random(&stream, name, 0);
+        true
     }
 
     pub(crate) fn players(&self) -> Vec<Player> {
@@ -361,11 +396,10 @@ impl Loadout {
         members
             .map(|(i, m)| {
                 let earlier = self.squad[..i].iter().filter(|o| o.role == m.role);
-                let mut p = recruit(m.name, m.role, earlier.count(), Side::Home);
-                p.items = m.items;
-                for item in m.items.iter().flatten().filter_map(|i| ITEMS.get(*i)) {
-                    (item.apply)(&mut p);
-                }
+                let number = archetype(m.role).numbers[earlier.count().min(3)];
+                let mut p = fresh(m.person.clone(), m.role, number, Side::Home);
+                p.id = m.id;
+                upgrades::rebuild(&mut p);
                 p
             })
             .collect()
@@ -375,10 +409,8 @@ impl Loadout {
     pub(crate) fn to_lines(&self) -> String {
         let mut out = format!("team={}\nformation={}\n", self.team, self.formation);
         for (i, m) in self.squad.iter().enumerate() {
-            let items = m.items.iter().flatten().filter_map(|i| ITEMS.get(*i));
-            let items: Vec<&str> = items.map(|item| item.name).collect();
             let role = archetype(m.role).name;
-            out += &format!("player{i}={},{role},{}\n", m.name, items.join("+"));
+            out += &format!("player{i}={},{role}\n", m.person.name);
         }
         out
     }
@@ -395,29 +427,79 @@ impl Loadout {
         let Some(member) = place.and_then(|i: usize| self.squad.get_mut(i)) else {
             return;
         };
-        // The name comes first, but the next run brings new ones anyway.
-        let mut parts = value.split(',').skip(1);
-        let role = parts.next().unwrap_or("");
-        // Nobody changes between the pitch and the goal.
+        // The name comes first, but the next run brings new people anyway.
+        let role = value.split(',').nth(1).unwrap_or("");
+        // The last place is the goal, whoever stands in it.
         let mut known = ARCHETYPES.iter().chain(&KEEPERS);
         let keeps = member.role.is_keeper();
         if let Some(a) = known.find(|a| a.name == role && a.role.is_keeper() == keeps) {
             member.role = a.role;
         }
-        let worn = parts.next().unwrap_or("").split('+');
-        let found = worn.filter_map(|name| ITEMS.iter().position(|item| item.name == name));
-        for (slot, item) in member.items.iter_mut().zip(found) {
-            *slot = Some(item);
-        }
     }
 }
 
-/// A new player. `earlier` counts the teammates of the same archetype before them.
-pub(crate) fn recruit(name: &'static str, role: PlayerRole, earlier: usize, side: Side) -> Player {
+/// What a class makes of somebody: points for some things, at the price of others.
+pub(crate) fn shift(role: PlayerRole, stat: UpgradeStat) -> f32 {
+    let mut own = archetype(role).stats;
+    let usual = NATURE
+        .iter()
+        .position(|s| *s == stat)
+        .map_or(0, |n| AVERAGE[n]);
+    *own.get_mut(stat) - usual as f32
+}
+
+/// The stats that somebody in this class makes use of.
+pub(crate) fn used_stats(keeper: bool) -> &'static [UpgradeStat] {
+    if keeper {
+        &[
+            S::Dive,
+            S::Hands,
+            S::Height,
+            S::Agility,
+            S::Reaction,
+            S::Stamina,
+            S::Pass,
+            S::Vision,
+            S::Iq,
+        ]
+    } else {
+        &NATURE_OF_THE_FIELD
+    }
+}
+
+const NATURE_OF_THE_FIELD: [UpgradeStat; 10] = [
+    S::Shot,
+    S::Composure,
+    S::Dribble,
+    S::Speed,
+    S::Stamina,
+    S::Pass,
+    S::Vision,
+    S::Iq,
+    S::Tackle,
+    S::Physique,
+];
+
+/// Somebody in a class, before any cards: what they were born with and what the class makes
+/// of it.
+pub(crate) fn fresh(person: Person, role: PlayerRole, number: usize, side: Side) -> Player {
     let kind = archetype(role);
-    let mut p = Player::new(name, kind.numbers[earlier.min(3)], side, role, kind.stats);
+    let mut stats = kind.stats;
+    for stat in used_stats(role.is_keeper()) {
+        let value = stats.get_mut(*stat);
+        *value = (*value + person.gift(*stat)).clamp(1.0, 10.0);
+    }
+    let mut p = Player::new(person.name, number, side, role, stats);
+    p.person = person;
     (kind.start)(&mut p);
     p
+}
+
+/// A completely average person in a class. `earlier` counts the teammates of the same
+/// class before them.
+pub(crate) fn recruit(name: &'static str, role: PlayerRole, earlier: usize, side: Side) -> Player {
+    let number = archetype(role).numbers[earlier.min(3)];
+    fresh(Person::plain(name), role, number, side)
 }
 
 #[cfg(test)]
@@ -451,7 +533,6 @@ mod tests {
         for a in &ARCHETYPES {
             for b in &ARCHETYPES {
                 let mut loadout = Loadout::default();
-                loadout.rename_all(&Seed::random());
                 for (i, kind) in [a, b, a, b].into_iter().enumerate() {
                     loadout.squad[i].role = kind.role;
                 }
@@ -465,6 +546,33 @@ mod tests {
                 assert_eq!(players[1].stats.shot, b.stats.shot);
             }
         }
+    }
+
+    #[test]
+    fn a_class_adds_to_what_somebody_was_born_with_and_the_seed_has_only_so_many() {
+        let seed = Seed::typed("MOTH").unwrap();
+        let mut loadout = Loadout::default();
+        loadout.draw_people(&seed);
+        let mut again = Loadout::default();
+        again.draw_people(&seed);
+        assert_eq!(loadout, again);
+        let person = loadout.squad[0].person.clone();
+        for kind in ARCHETYPES.iter().chain(&KEEPERS) {
+            let p = fresh(person.clone(), kind.role, 1, Side::Home);
+            for stat in used_stats(p.keeper) {
+                let sum = person.natural(*stat) as f32 + shift(kind.role, *stat);
+                assert_eq!(*p.stats.clone().get_mut(*stat), sum.clamp(1.0, 10.0));
+            }
+        }
+        // Anybody can go in goal, but it is a different job.
+        assert!(shift(PlayerRole::Wall, S::Hands) > 3.0);
+        assert!(shift(PlayerRole::Striker, S::Tackle) < -2.0);
+        for _ in 0..REDRAWS {
+            let before = loadout.squad[2].person.clone();
+            assert!(loadout.redraw(2, &seed));
+            assert_ne!(loadout.squad[2].person, before);
+        }
+        assert!(!loadout.redraw(2, &seed));
     }
 
     fn saved_name(seed: &Seed) -> String {
@@ -492,7 +600,7 @@ mod tests {
             ("team", "  Way too long a name for a team \u{7}"),
             ("player9", "Ash,Winger,"),
             ("player1", ",,"),
-            ("player4", "Ash,Striker,Boots of Nothing"),
+            ("player4", "Ash,Striker,Boots"),
             ("player2", "Ash,Wall,"),
             ("playerx", ""),
         ] {
@@ -508,6 +616,6 @@ mod tests {
         assert_eq!(saved.team_name(&seed), "Moth = Eaten");
         assert_eq!(loaded.squad[4].role, PlayerRole::Rover);
         assert!(!loaded.squad[2].role.is_keeper());
-        assert_eq!(loaded.squad[1].name, saved.squad[1].name);
+        assert_eq!(loaded.squad[1].person.name, saved.squad[1].person.name);
     }
 }

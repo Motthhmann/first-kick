@@ -4,11 +4,17 @@ use crate::ai::{
     clamp_pitch, in_corner, is_cross_option, nearest_opponent_to, player_speed, threat,
 };
 use crate::keeper::in_own_box;
+use crate::luck::gen_range;
 use crate::*;
-use macroquad::rand::gen_range;
 
-/// Share of its speed the ball loses per second, so speed falls evenly with distance.
-pub(crate) const DRAG: f32 = 0.65;
+// Share of its speed the ball loses per second on grass, so speed falls evenly with
+// distance.
+const GRASS: f32 = 0.65;
+
+/// The same on the ground they play on.
+pub(crate) fn drag() -> f32 {
+    GRASS * grounds::drag()
+}
 /// The same for shots, which are hit much cleaner.
 const SHOT_DRAG: f32 = 0.30;
 /// How high somebody aims who lifts a shot, in crossbars.
@@ -19,8 +25,12 @@ const BAR: f32 = 95.0;
 pub(crate) const LANDING_SPEED: f32 = 0.22;
 
 pub(crate) fn ball_time(speed: f32, distance: f32) -> f32 {
-    let left = 1.0 - DRAG * distance / speed.max(1.0);
-    if left <= 0.02 { 9.0 } else { -left.ln() / DRAG }
+    let left = 1.0 - drag() * distance / speed.max(1.0);
+    if left <= 0.02 {
+        9.0
+    } else {
+        -left.ln() / drag()
+    }
 }
 
 /// A point on a curled path. `bow` is the angle between the first touch and the
@@ -42,7 +52,7 @@ impl Ball {
         match (self.comet, self.is_shot) {
             (true, true) => -1.30,
             (_, true) => SHOT_DRAG,
-            _ => DRAG,
+            _ => drag(),
         }
     }
 }
@@ -66,7 +76,7 @@ fn ball_after(ball: &Ball, seconds: f32) -> Vec2 {
             return ball.pos + ball.vel * seconds;
         }
         let speed = ball.vel.length() * LANDING_SPEED;
-        let rolled = speed / DRAG * (1.0 - (-DRAG * (seconds - lands).max(0.0)).exp());
+        let rolled = speed / drag() * (1.0 - (-drag() * (seconds - lands).max(0.0)).exp());
         return clamp_pitch(ball.pos + direction * (left + rolled), BALL_R);
     }
     let drag = ball.drag();
@@ -123,7 +133,7 @@ pub(crate) fn max_pass_speed(p: &Player) -> f32 {
 
 /// Fast enough to arrive with `arrival` speed left, within what the player can do.
 pub(crate) fn pass_speed(p: &Player, distance: f32, arrival: f32) -> f32 {
-    (arrival + DRAG * distance).clamp(280.0, max_pass_speed(p))
+    (arrival + drag() * distance).clamp(280.0, max_pass_speed(p))
 }
 
 /// Speed of a ball into space: as firm as the runner can still catch up with.
@@ -171,17 +181,30 @@ pub(crate) fn pass_safety(
     bow: f32,
     speed: f32,
 ) -> f32 {
+    pass_safety_by(game, i, receiver, to, bow, speed, 0.0)
+}
+
+/// The same for a pass that surprises the defence by this many seconds.
+pub(crate) fn pass_safety_by(
+    game: &Game,
+    i: usize,
+    receiver: usize,
+    to: Vec2,
+    bow: f32,
+    speed: f32,
+    surprise: f32,
+) -> f32 {
     let p = &game.players[i];
     let met = travel_time(&game.players[receiver], to);
     let margin = safety_margin(game, p.side, p.pos, to, bow, speed, met);
-    ((margin + 0.05) / 0.30).clamp(0.0, 1.0)
+    ((margin + surprise + 0.05) / 0.30).clamp(0.0, 1.0)
 }
 
 /// Speed of a high pass. It keeps this until it lands, so it beats any ground pass.
 pub(crate) fn aerial_speed(p: &Player, distance: f32) -> f32 {
     let airmail = if p.has(Ability::Airmail) { 1.35 } else { 1.0 };
     // Short ones still need a moment in the air.
-    ((540.0 + p.stats.pass * 40.0) * airmail).min(distance / 0.50 * airmail)
+    ((540.0 + p.stats.pass * 40.0) * airmail).min(distance / 0.50 * airmail) / grounds::hang()
 }
 
 /// 0 to 1: how likely the receiver is to be first where a high pass lands.
@@ -234,6 +257,14 @@ pub(crate) fn cone(game: &Game, i: usize, shot: bool) -> f32 {
 /// the careful way, and a header is anything but.
 pub(crate) fn kick_cone(game: &Game, i: usize, kick: &Kick) -> f32 {
     let p = &game.players[i];
+    let exact = if kick.shot {
+        p.using(powers::Power::Overcharge) || p.using(powers::Power::DeadEye)
+    } else {
+        p.has(Ability::DragonOfLight)
+    };
+    if exact {
+        return 0.0;
+    }
     let mut half = cone(game, i, kick.shot);
     if kick.header {
         half += if kick.shot { 3.0_f32 } else { 1.0 }.to_radians();
@@ -247,7 +278,7 @@ pub(crate) fn kick_cone(game: &Game, i: usize, kick: &Kick) -> f32 {
     if p.has(Ability::LongShot) && far_out(p) {
         half *= 0.67;
     }
-    half * p.steady
+    half * p.steady.max(0.15)
 }
 
 /// Share of the lines of a cone that send a high shot over the bar.
@@ -271,8 +302,8 @@ fn lift(game: &Game, i: usize, kick: &Kick, line: f32) -> f32 {
 /// How far a kick can be off without anybody near, for the stats that decide it.
 pub(crate) fn stray_degrees(p: &Player, stat: UpgradeStat) -> Option<f32> {
     match stat {
-        UpgradeStat::Shot => Some(LOOSE_SHOT * (10.0 - p.stats.shot)),
-        UpgradeStat::Pass => Some(LOOSE_PASS * (10.0 - p.stats.pass)),
+        UpgradeStat::Shot => Some(LOOSE_SHOT * (10.0 - p.stats.shot).max(0.0)),
+        UpgradeStat::Pass => Some(LOOSE_PASS * (10.0 - p.stats.pass).max(0.0)),
         _ => None,
     }
 }
@@ -308,11 +339,14 @@ pub(crate) fn home_in(game: &mut Game, dt: f32) {
     let Some(kicker) = ball
         .kicker
         .filter(|_| ball.bend_to.is_none() && !ball.wobble && ball.flight == 0.0)
+        .filter(|_| ball.prism == 0)
     else {
         return;
     };
     let skill = &game.players[kicker].stats;
-    let pull = if game.players[kicker].has(Ability::OnAString) {
+    let pull = if game.players[kicker].has(Ability::DragonOfLight) {
+        3.0
+    } else if game.players[kicker].has(Ability::OnAString) {
         2.0
     } else {
         1.0
@@ -367,6 +401,8 @@ pub(crate) struct PassPlan {
     pub(crate) through: bool,
     pub(crate) aerial: bool,
     pub(crate) score: f32,
+    /// 0 to 1: how likely it is to get there.
+    pub(crate) safe: f32,
 }
 
 /// The best pass on: to feet, to the side away from pressure, or into space.
@@ -379,6 +415,10 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
     let sloppy = 0.08 * (1.0 - game.skill[side.idx()].attack);
     let curl = passer.max_curl(false);
     let weights = &game.weights[side.idx()];
+    let mind = mind::mind(game, from);
+    let teamwork = game.skill[side.idx()].teamwork;
+    // Some look for the best finisher before anybody else.
+    let finisher = mind::best_finisher(game, side, from).filter(|_| mind.provide > 0.0);
     // A keeper who joined the midfield is there for the passes nobody else tries.
     let creative = passer.has(Ability::RushKeeper) && !passer.protected();
     let short = creative && passer.may_shoot();
@@ -414,6 +454,13 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
                 }
             }
         }
+        // Somebody was sent somewhere, so that is where they will be.
+        let sent = game.runs[i].map(|r| r.to);
+        if let Some(to) = sent {
+            for share in [0.45, 0.75, 1.0] {
+                spots.push((r.pos.lerp(to, share), true));
+            }
+        }
         for (point, through) in spots {
             let distance = origin.distance(point);
             if point != clamp_pitch(point, 42.0)
@@ -430,7 +477,7 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             let patience = if through { 0.40 } else { 0.15 };
             let run = travel_time(r, point);
             let on_ground = range.contains(&distance)
-                && speed - DRAG * distance >= 60.0
+                && speed - drag() * distance >= 60.0
                 && run <= ball_time(speed, distance) + patience;
             let mut bow = 0.0;
             let mut safety = -1.0;
@@ -481,6 +528,16 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
             } else if r.has(Ability::TargetMan) {
                 value += 0.12;
             }
+            if finisher == Some(i) {
+                value += 0.22 * mind.provide * threat(side, point).max(0.35);
+            }
+            if sent.is_some_and(|to| through && to.distance(point) < 130.0) {
+                value += 0.08 + 0.20 * teamwork;
+            }
+            // Sideways and backward is fine for those who like to keep it.
+            if weights.patience > 0.0 && !through && gain < 0.05 {
+                value += 0.16 * weights.patience * safety;
+            }
             if back {
                 value -= 0.10;
             } else if r.keeper {
@@ -508,6 +565,7 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
                 // In the air it is for those who are good in the air.
                 let strong = 0.05 * (r.stats.physique - 5.0) + 0.15 * r.spring;
                 value += if aerial { 0.15 + strong } else { 0.22 };
+                value += 0.16 * (mind.cross - 0.3);
             }
             let score = safety * value
                 - (1.0 - safety) * 0.60
@@ -523,6 +581,7 @@ pub(crate) fn plan_pass(game: &Game, from: usize, any_range: bool) -> Option<Pas
                     through,
                     aerial,
                     score,
+                    safe: safety,
                 });
             }
         }
@@ -669,7 +728,7 @@ mod tests {
         let mut blocked = [0, 0];
         for seed in 0..30 {
             for (k, rise) in [0.0, HIGH].into_iter().enumerate() {
-                macroquad::rand::srand(seed);
+                crate::luck::srand(seed);
                 let mut game = scene(&[(0, 800.0, 400.0), (5, 930.0, 400.0)]);
                 game.ball.carrier = Some(0);
                 game.kick(

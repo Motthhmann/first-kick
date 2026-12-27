@@ -2,7 +2,7 @@
 //! random. After the final whistle: a scene for the win or the defeat. The scenes are in
 //! `goal_scenes`, `concede_scenes` and `endings`.
 use crate::ai::{clamp_pitch, nrm};
-use crate::gadget_art::draw_cup;
+use crate::gadget_art::{draw_cup, draw_trophy};
 use crate::pen::{mix, placed};
 use crate::render::{draw_effects, draw_portrait, side_color};
 use crate::shouts::{Mood, pick};
@@ -150,6 +150,39 @@ pub(crate) fn begin(game: &mut Game, side: Side) {
             n as f32 * 0.22,
         );
     }
+}
+
+/// How many scenes there are after a goal, after conceding, after winning and after losing.
+#[cfg(test)]
+pub(crate) fn counts() -> [usize; 4] {
+    [Pool::Goal, Pool::Concede, Pool::Win, Pool::Loss].map(|pool| scenes(pool).len())
+}
+
+/// Puts on one scene for show. The match is not touched, apart from where everybody is.
+pub(crate) fn rehearse(game: &mut Game, pool: Pool, scene: usize) {
+    game.autoplay = false;
+    match pool {
+        Pool::Goal | Pool::Concede => {
+            let side = if pool == Pool::Goal {
+                Side::Home
+            } else {
+                Side::Away
+            };
+            let first = 5 * side.idx();
+            game.last_goal = Some((first, Some(first + 1)));
+            game.kick_side = side.other();
+            game.next_phase = Phase::Playing;
+            game.ball.carrier = None;
+            begin(game, side);
+        }
+        Pool::Win | Pool::Loss => {
+            let won = pool == Pool::Win;
+            game.winner = Some(if won { Side::Home } else { Side::Away });
+            game.phase = Phase::FullTime;
+            begin_ending(game);
+        }
+    }
+    game.party.scene = scene;
 }
 
 /// The match is over: a scene before the table.
@@ -449,9 +482,25 @@ pub(crate) fn versus(game: &Game, share: f32) {
             // What it is all about.
             spikes(at, Vec2::splat(122.0 * pop), 15, 0.80, t * 0.4, INK);
             spikes(at, Vec2::splat(112.0 * pop), 15, 0.80, t * 0.4, ACCENT);
-            draw_cup(at, 176.0 * pop, WHITE);
-            let line = "One match from the Moth Cup";
-            poster(line, vec2(W * 0.5, 652.0), 44.0 * pop.max(0.1), ACCENT, INK);
+            let league = game.season.as_ref().map(|s| s.league);
+            let prize = match league {
+                None => {
+                    draw_cup(at, 176.0 * pop, WHITE);
+                    "the Moth Cup"
+                }
+                Some(n) => {
+                    draw_trophy(league, at, 176.0 * pop, WHITE);
+                    worlds::LEAGUES[n].trophy
+                }
+            };
+            let line = format!("One match from {prize}");
+            poster(
+                &line,
+                vec2(W * 0.5, 652.0),
+                44.0 * pop.max(0.1),
+                ACCENT,
+                INK,
+            );
         } else {
             spikes(at, Vec2::splat(74.0 * pop), 11, 0.76, t * 0.4, INK);
             spikes(at, Vec2::splat(64.0 * pop), 11, 0.76, t * 0.4, WHITE);

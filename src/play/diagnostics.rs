@@ -25,6 +25,11 @@ pub(crate) struct TeamStats {
     pub(crate) saves: u32,
     pub(crate) held: u32,
     pub(crate) knock_ons: u32,
+    pub(crate) skill_moves: u32,
+    pub(crate) beaten: u32,
+    pub(crate) one_twos: u32,
+    pub(crate) powers: u32,
+    pub(crate) called_runs: u32,
     pub(crate) turnovers: u32,
     pub(crate) slides: u32,
     pub(crate) slides_won: u32,
@@ -46,7 +51,7 @@ pub(crate) struct MatchStats {
 
 // Every number in the report and the CSV comes from this one list.
 type Metric = (&'static str, fn(&TeamStats, f32) -> f32);
-const METRICS: [Metric; 25] = [
+const METRICS: [Metric; 30] = [
     ("goals", |t, _| t.goals as f32),
     ("central_goals", |t, _| t.central_goals as f32),
     ("shots", |t, _| t.shots as f32),
@@ -66,6 +71,11 @@ const METRICS: [Metric; 25] = [
     ("intercepted", |t, _| t.intercepted as f32),
     ("curled_kicks", |t, _| t.curled as f32),
     ("knock_ons", |t, _| t.knock_ons as f32),
+    ("skill_moves", |t, _| t.skill_moves as f32),
+    ("defenders_beaten", |t, _| t.beaten as f32),
+    ("one_twos", |t, _| t.one_twos as f32),
+    ("powers", |t, _| t.powers as f32),
+    ("called_runs", |t, _| t.called_runs as f32),
     ("turnovers", |t, _| t.turnovers as f32),
     ("slides", |t, _| t.slides as f32),
     ("slides_won", |t, _| t.slides_won as f32),
@@ -118,15 +128,28 @@ pub(crate) fn sample(game: &mut Game, dt: f32) {
     }
 }
 
-/// Averages per match, as an aligned table.
+/// Averages per match: what is counted, and how much of it each side has.
+pub(crate) fn averages(matches: &[MatchStats]) -> Vec<(&'static str, [f32; 2])> {
+    let count = matches.len().max(1) as f32;
+    let of = |metric: fn(&TeamStats, f32) -> f32, side: usize| {
+        let each = matches
+            .iter()
+            .map(|m| metric(&m.teams[side], m.seconds.max(0.01)));
+        each.sum::<f32>() / count
+    };
+    let all = METRICS.iter();
+    all.map(|(name, metric)| (*name, [of(*metric, 0), of(*metric, 1)]))
+        .collect()
+}
+
+/// The same as an aligned table.
 pub(crate) fn report(matches: &[MatchStats]) -> String {
     let count = matches.len().max(1) as f32;
     let average =
         |value: &dyn Fn(&MatchStats) -> f32| matches.iter().map(value).sum::<f32>() / count;
     let mut out = format!("{:<16}{:>8}{:>8}\n", "per match", "HOME", "AWAY");
-    for (name, metric) in METRICS {
-        let of = |side: usize| average(&|m| metric(&m.teams[side], m.seconds.max(0.01)));
-        let _ = writeln!(out, "{:<16}{:>8.1}{:>8.1}", name, of(0), of(1));
+    for (name, [home, away]) in averages(matches) {
+        let _ = writeln!(out, "{name:<16}{home:>8.1}{away:>8.1}");
     }
     let crowded = average(&|m| 100.0 * m.crowded / m.seconds.max(0.01));
     let _ = writeln!(
@@ -193,11 +216,41 @@ pub(crate) fn save(source: &str, matches: &[MatchStats]) {
 /// Plays one computer-against-computer match with no upgrades and no window. The
 /// sixteen teams take turns, all at their first-match strength.
 pub(crate) fn play_match(seed: u64) -> MatchStats {
-    macroquad::rand::srand(seed);
+    crate::luck::srand(seed);
     let mut game = Game::new();
     game.fixtures[0] = seed as usize % teams::TEAMS.len();
     teams::line_up(&mut game);
     finish_match(game, seed).stats
+}
+
+/// The same two teams somewhere nobody sees them, both played by the computer. With `foe`
+/// it is that team instead of the one that waits.
+pub(crate) fn rematch(game: &Game, foe: Option<usize>, seed: u64) -> (Option<Side>, MatchStats) {
+    crate::luck::srand(seed);
+    let mut other = Game::new();
+    other.settings = game.settings;
+    other.settings.shouts = false;
+    other.players = game.players.clone();
+    other.stage = game.stage;
+    other.fixtures = game.fixtures.clone();
+    other.toughness = game.toughness;
+    other.tilt = game.tilt;
+    other.formations = game.formations;
+    other.skill = game.skill;
+    other.weights = game.weights;
+    other.ground = grounds::Ground::at(game.ground.place);
+    if let Some(foe) = foe {
+        other.fixtures[game.stage - 1] = foe;
+        teams::line_up(&mut other);
+    }
+    for p in &mut other.players {
+        p.record = Default::default();
+        p.snowball = 0.0;
+    }
+    other.autoplay = true;
+    other.kick_off();
+    let other = finish_match(other, seed);
+    (other.winner, other.stats)
 }
 
 fn finish_match(mut game: Game, seed: u64) -> Game {
@@ -251,7 +304,7 @@ mod tests {
     #[test]
     fn what_players_did_adds_up_to_what_their_team_did() {
         for seed in 1..=6 {
-            macroquad::rand::srand(seed);
+            crate::luck::srand(seed);
             let game = finish_match(Game::new(), seed);
             for side in 0..2 {
                 let (team, five) = (game.stats.teams[side], &game.players[side * 5..][..5]);
@@ -277,18 +330,22 @@ mod tests {
     }
 
     #[test]
-    fn every_ability_works_on_both_teams_at_once() {
-        let mut passes = 0;
-        for seed in 0..12 {
-            macroquad::rand::srand(seed);
+    fn every_card_works_on_both_teams_at_once() {
+        let (mut passes, mut powers) = (0, 0);
+        for seed in 0..22 {
+            crate::luck::srand(seed);
             let mut game = Game::new();
-            for p in &mut game.players {
-                p.abilities = upgrades::all_abilities(p.keeper);
+            for (i, p) in game.players.iter_mut().enumerate() {
+                let theirs = cards::CARDS.iter().filter(|c| c.keeper == p.keeper);
+                p.abilities = theirs.clone().filter_map(|c| c.ability).collect();
+                p.ledger.rules = theirs.map(|c| (c.rules, 1.0)).collect();
+                p.power = Some(powers::ALL[(seed as usize + i) % powers::ALL.len()]);
             }
             let stats = finish_match(game, seed).stats;
             assert!(stats.seconds.is_finite());
             passes += stats.teams[0].passes;
+            powers += stats.teams[1].powers;
         }
-        assert!(passes > 0);
+        assert!(passes > 0 && powers > 0);
     }
 }

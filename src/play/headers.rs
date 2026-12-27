@@ -157,6 +157,7 @@ pub(crate) fn contest(game: &mut Game) -> bool {
     // The pass has arrived, or has been cut out.
     game.set_possession(i);
     game.players[i].record.headers += 1;
+    rules::happened(game, i, rules::Event::Header);
     game.players[i].jump_timer = JUMP_SECONDS;
     game.heading = None;
     let words = match header {
@@ -220,7 +221,7 @@ mod tests {
     fn a_high_ball_can_only_be_headed_once_it_has_come_down() {
         let mut headed = 0;
         for seed in 0..40 {
-            macroquad::rand::srand(seed);
+            crate::luck::srand(seed);
             let to = vec2(700.0 + seed as f32 * 6.0, 560.0);
             // One of them stands right below the highest part of its flight.
             let half = vec2(500.0, 150.0).lerp(to, 0.5);
@@ -246,7 +247,7 @@ mod tests {
     #[test]
     fn you_head_the_ball_by_holding_the_button_and_only_then() {
         for holding in [true, false] {
-            macroquad::rand::srand(3);
+            crate::luck::srand(3);
             let to = vec2(1080.0, 400.0);
             let mut game = high_ball(to, &[(1, to)]);
             game.autoplay = false;

@@ -2,7 +2,7 @@
 //! shows on their body. Everybody has six places for them. When several cards want the
 //! same place the best one shows, unless you pick another on the team sheet.
 use crate::pen::{At, Pen};
-use crate::upgrades::{Upgrade, card_of};
+use crate::upgrades::Upgrade;
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,45 +59,46 @@ pub(crate) enum Choice {
 
 pub(crate) type Outfit = [Choice; 6];
 
-/// The cards behind what a player can wear. Opponents have abilities instead of cards.
-fn wardrobe(p: &Player) -> Vec<&Upgrade> {
-    if p.side == Side::Home {
-        p.cards.iter().collect()
-    } else {
-        p.abilities.iter().map(|a| card_of(*a)).collect()
+/// Every card that wants this place, by its position among all cards. What rests on the
+/// bench is not worn either.
+pub(crate) fn options(p: &Player, slot: Slot) -> Vec<usize> {
+    let mut cards = upgrades::in_play(p);
+    cards.retain(|n| p.cards[*n].look.slot == slot);
+    cards
+}
+
+fn showing(p: &Player, slot: Slot) -> Option<usize> {
+    let options = options(p, slot);
+    let best = || {
+        let best = options.iter().max_by_key(|n| (p.cards[**n].quality, **n));
+        best.copied()
+    };
+    match p.outfit[slot as usize] {
+        Choice::Card(n) if options.contains(&n) => Some(n),
+        Choice::Nothing => None,
+        _ => best(),
     }
 }
 
-/// Every card that wants this place, by its position among all cards.
-pub(crate) fn options(p: &Player, slot: Slot) -> Vec<usize> {
-    let cards = wardrobe(p).into_iter().enumerate();
-    cards
-        .filter(|(_, c)| c.look.slot == slot)
-        .map(|(n, _)| n)
-        .collect()
+/// How much smaller to draw somebody so that everything they wear fits where a plain player
+/// would. A full suit of armour reaches out a long way.
+pub(crate) fn snug(p: &Player) -> f32 {
+    let mut suits = SLOTS.iter().filter_map(|(slot, _)| worn(p, *slot));
+    if suits.any(|c| c.quality == 5) {
+        0.72
+    } else {
+        1.0
+    }
 }
 
 pub(crate) fn worn(p: &Player, slot: Slot) -> Option<&Upgrade> {
-    let cards = wardrobe(p);
-    let best = || {
-        let options = options(p, slot);
-        options.into_iter().max_by_key(|n| (cards[*n].quality, *n))
-    };
-    let pick = match p.outfit[slot as usize] {
-        Choice::Best => best(),
-        Choice::Card(n) if cards.get(n).is_some_and(|c| c.look.slot == slot) => Some(n),
-        Choice::Card(_) => best(),
-        Choice::Nothing => None,
-    };
-    pick.map(|n| cards[n])
+    showing(p, slot).map(|n| &p.cards[n])
 }
 
 /// Goes to the next thing they own for this place, ending with nothing at all.
 pub(crate) fn change(p: &mut Player, slot: Slot) {
     let options = options(p, slot);
-    let cards = wardrobe(p);
-    let showing = worn(p, slot).and_then(|w| cards.iter().position(|c| std::ptr::eq(*c, w)));
-    let at = showing.and_then(|n| options.iter().position(|o| *o == n));
+    let at = showing(p, slot).and_then(|n| options.iter().position(|o| *o == n));
     let next = match at {
         Some(at) => options.get(at + 1),
         None => options.first(),
@@ -157,7 +158,7 @@ pub(crate) mod looks {
     use crate::pen::{mix, turned};
     use std::f32::consts::TAU;
 
-    const fn worn(name: &'static str, slot: Slot, draw: fn(&Pen)) -> Cosmetic {
+    pub(crate) const fn worn(name: &'static str, slot: Slot, draw: fn(&Pen)) -> Cosmetic {
         Cosmetic {
             name,
             slot,
@@ -165,7 +166,7 @@ pub(crate) mod looks {
         }
     }
 
-    const fn legs(name: &'static str, draw: fn(&Pen, Leg)) -> Cosmetic {
+    pub(crate) const fn legs(name: &'static str, draw: fn(&Pen, Leg)) -> Cosmetic {
         Cosmetic {
             name,
             slot: Slot::Legs,
@@ -173,26 +174,26 @@ pub(crate) mod looks {
         }
     }
 
-    const fn hex(color: u32) -> Color {
+    pub(crate) const fn hex(color: u32) -> Color {
         Color::from_hex(color)
     }
 
-    fn clear(color: u32, alpha: f32) -> Color {
+    pub(crate) fn clear(color: u32, alpha: f32) -> Color {
         Color {
             a: alpha,
             ..hex(color)
         }
     }
 
-    const INK: Color = hex(0x141d1f);
-    const WHITE: Color = hex(0xf4f3ea);
-    const GOLD: Color = hex(0xf5c242);
-    const STEEL: Color = hex(0xa9b6c0);
-    const RED: Color = hex(0xd83a34);
+    pub(crate) const INK: Color = hex(0x141d1f);
+    pub(crate) const WHITE: Color = hex(0xf4f3ea);
+    pub(crate) const GOLD: Color = hex(0xf5c242);
+    pub(crate) const STEEL: Color = hex(0xa9b6c0);
+    pub(crate) const RED: Color = hex(0xd83a34);
 
     // Where the eyes are.
-    const EYE: At = (0.31, -0.22);
-    const BOTH: [f32; 2] = [-1.0, 1.0];
+    pub(crate) const EYE: At = (0.31, -0.22);
+    pub(crate) const BOTH: [f32; 2] = [-1.0, 1.0];
 
     // ---- Modelled in Sculta
 
@@ -238,18 +239,18 @@ pub(crate) mod looks {
 
     // ---- Legs
 
-    fn limb(pen: &Pen, leg: Leg, color: Color) {
+    pub(crate) fn limb(pen: &Pen, leg: Leg, color: Color) {
         pen.ribbon(&[leg.hip, leg.foot], 0.33, 0.30, color);
     }
 
-    fn shoe(pen: &Pen, leg: Leg, color: Color, sole: Color) {
+    pub(crate) fn shoe(pen: &Pen, leg: Leg, color: Color, sole: Color) {
         let (x, y) = leg.foot;
         pen.oval(x + leg.side * 0.05, y + 0.07, 0.37, 0.19, 0.0, sole);
         pen.oval(x + leg.side * 0.05, y, 0.35, 0.22, 0.0, color);
     }
 
     // A point part of the way down the leg.
-    fn along(leg: Leg, share: f32) -> At {
+    pub(crate) fn along(leg: Leg, share: f32) -> At {
         let (a, b) = (leg.hip, leg.foot);
         (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share)
     }
@@ -1190,7 +1191,7 @@ pub(crate) mod looks {
 
     // ---- Faces
 
-    fn round_glasses(pen: &Pen, r: f32, rim: Color, glass: Color) {
+    pub(crate) fn round_glasses(pen: &Pen, r: f32, rim: Color, glass: Color) {
         for s in BOTH {
             pen.disc(s * EYE.0, EYE.1, r, glass);
             pen.ring(s * EYE.0, EYE.1, r, 0.07, rim);
@@ -1584,7 +1585,7 @@ pub(crate) mod looks {
         pen.band(-0.92, 0.17, WHITE);
     });
 
-    fn cape(pen: &Pen, color: Color, lining: Color, bottom: f32) {
+    pub(crate) fn cape(pen: &Pen, color: Color, lining: Color, bottom: f32) {
         let sway = |x: f32| (pen.time * 3.2 + x * 2.0).sin() * 0.09;
         let mut points = vec![(-0.62, -0.55), (0.62, -0.55)];
         for i in 0..=6 {
@@ -1657,7 +1658,14 @@ pub(crate) mod looks {
     });
 
     // One feathered wing, its feathers spread from the shoulder.
-    fn wing(pen: &Pen, s: f32, lift: f32, size: f32, feathers: usize, colors: [Color; 2]) {
+    pub(crate) fn wing(
+        pen: &Pen,
+        s: f32,
+        lift: f32,
+        size: f32,
+        feathers: usize,
+        colors: [Color; 2],
+    ) {
         for n in 0..feathers {
             let share = n as f32 / (feathers - 1) as f32;
             let angle = 0.55 - share * 1.75 - lift;
@@ -1975,7 +1983,7 @@ pub(crate) mod looks {
 
     // ---- Arms
 
-    fn glove(pen: &Pen, s: f32, y: f32, size: f32, color: Color) {
+    pub(crate) fn glove(pen: &Pen, s: f32, y: f32, size: f32, color: Color) {
         let x = s * 1.22;
         for (dx, dy) in [(0.02, -0.26), (0.16, -0.18), (0.24, -0.04)] {
             pen.oval(
@@ -1999,7 +2007,7 @@ pub(crate) mod looks {
     }
 
     // Hands sway a little, out of step with each other.
-    fn sway(pen: &Pen, s: f32) -> f32 {
+    pub(crate) fn sway(pen: &Pen, s: f32) -> f32 {
         (pen.time * 3.0 + s).sin() * 0.05
     }
 
@@ -2060,7 +2068,7 @@ pub(crate) mod looks {
         );
     });
 
-    fn boxing_glove(pen: &Pen, x: f32, y: f32, s: f32, color: Color) {
+    pub(crate) fn boxing_glove(pen: &Pen, x: f32, y: f32, s: f32, color: Color) {
         pen.rect(x - 0.17, y + 0.20, 0.34, 0.20, WHITE);
         pen.oval(x - s * 0.24, y + 0.02, 0.15, 0.20, s * 0.5, color);
         pen.ball(x, y, 0.33, color);
@@ -2233,7 +2241,7 @@ pub(crate) mod looks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::upgrades::CARDS;
+    use crate::cards::CARDS;
 
     #[test]
     fn every_card_has_its_own_look_and_all_places_are_used() {
@@ -2255,11 +2263,6 @@ mod tests {
                 "nothing on {name}"
             );
         }
-        // What an ability grows into takes the place of the old look.
-        for card in CARDS.iter().filter(|c| c.quality == 3) {
-            let next = abilities::evolution(card.ability.unwrap()).unwrap().into;
-            assert_eq!(card_of(next).look.slot, card.look.slot, "{}", card.title);
-        }
     }
 
     #[test]
@@ -2268,7 +2271,7 @@ mod tests {
         let card = |title: &str| *CARDS.iter().find(|c| c.title == title).unwrap();
         let p = &mut game.players[0];
         for title in ["Second Wind", "Nutmeg", "Street Smarts"] {
-            upgrades::upgrade_apply(p, card(title));
+            upgrades::take(p, card(title));
         }
         let head = |p: &Player| worn(p, Slot::Head).map(|c| c.title);
         assert_eq!(head(p), Some("Nutmeg"));

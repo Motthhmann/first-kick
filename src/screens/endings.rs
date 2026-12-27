@@ -1,7 +1,7 @@
 //! After the final whistle: three ways to enjoy a win, three to get over a defeat, and
 //! one for whoever wins all eight. They stay until somebody clicks.
 use crate::celebration::Scene;
-use crate::gadget_art::draw_cup;
+use crate::gadget_art::{draw_cup, draw_trophy};
 use crate::pen::{mix, placed};
 use crate::render::home_color;
 use crate::stage::*;
@@ -289,9 +289,11 @@ fn night_sky(s: &Show) {
     s.says(1, vec2(1040.0, 594.0), 26.0);
 }
 
-/// All eight beaten: the Moth Cup. It comes up out of the dark with its moths, and the
-/// lights go on.
+/// Everybody beaten: the Moth Cup, or what the league has. It comes up out of the dark, and
+/// the lights go on.
 pub(crate) fn champions(s: &Show) {
+    let season = s.game.season.as_ref();
+    let league = season.map(|season| season.league);
     const LIGHTS: f32 = 1.5;
     let gold = Color::from_hex(0xf6c945);
     let lit = ((s.t - LIGHTS) * 5.0).clamp(0.0, 1.0);
@@ -319,9 +321,18 @@ pub(crate) fn champions(s: &Show) {
         crowd(640.0, 800.0, s.t, 1.6, [s.color, gold, WHITE]);
         winners(s, cup, gold, s.t - LIGHTS, hop);
     }
-    draw_cup(cup, 250.0, WHITE);
+    let moths = match league {
+        None => {
+            draw_cup(cup, 250.0, WHITE);
+            14
+        }
+        Some(_) => {
+            draw_trophy(league, cup, 270.0, WHITE);
+            3
+        }
+    };
     // They always find the light.
-    for n in 0..14 {
+    for n in 0..moths {
         let k = n as f32;
         let far = 1.0 + 3.4 * (1.0 - ease(s.t / (1.0 + 0.09 * k)));
         let turn = s.t * (0.7 + 0.5 * chance(n, 0.3)) * if n % 2 == 0 { 1.0 } else { -1.0 };
@@ -342,7 +353,9 @@ pub(crate) fn champions(s: &Show) {
     if come > 0.0 {
         let size = fit(&s.game.team, 1080.0, 122.0) * come.max(0.1);
         poster(&s.game.team, vec2(W * 0.5, 104.0), size, gold, INK);
-        poster("win the Moth Cup", vec2(W * 0.5, 164.0), 44.0, WHITE, INK);
+        let title = league.map_or("Moth Cup", |n| worlds::LEAGUES[n].name);
+        let line = format!("win the {title}");
+        poster(&line, vec2(W * 0.5, 164.0), 44.0, WHITE, INK);
     }
     s.says(2, vec2(218.0, 520.0), 26.0);
     s.says(3, vec2(1062.0, 520.0), 26.0);
@@ -385,12 +398,16 @@ fn run_in_numbers(s: &Show, gold: Color, seen: f32) {
     let against: u32 = s.game.results.iter().map(|r| r[1] as u32).sum();
     let scorer = five.iter().max_by_key(|p| p.run.goals).unwrap_or(&five[0]);
     let saves = five[4].run.saves;
+    let last = match &s.game.season {
+        None => (s.game.settings.cups, "cups so far"),
+        Some(season) => (season.earned as usize, "coins earned"),
+    };
     let facts = [
-        (RUN_LENGTH.to_string(), "wins in a row".to_owned()),
+        (s.game.length().to_string(), "matches won".to_owned()),
         (goals.to_string(), format!("goals, {against} let in")),
         (scorer.run.goals.to_string(), format!("by {}", scorer.name)),
         (saves.to_string(), format!("saves by {}", five[4].name)),
-        (s.game.settings.cups.to_string(), "cups so far".to_owned()),
+        (last.0.to_string(), last.1.to_owned()),
     ];
     let y = 690.0 + 140.0 * (1.0 - seen);
     draw_rectangle(-900.0, y, W + 1800.0, 300.0, fade(INK, 0.92));

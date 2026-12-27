@@ -3,8 +3,8 @@
 //! `Gear` is what is left of it all; `render` draws it.
 use crate::ai::{GOAL_HALF, nrm};
 use crate::keeper::{count_save, deflect, in_own_box};
+use crate::luck::gen_range;
 use crate::*;
-use macroquad::rand::gen_range;
 
 /// How many tentacles an octopus starts a match with.
 pub(crate) const TENTACLES: u32 = 6;
@@ -219,7 +219,6 @@ fn lash(game: &mut Game, i: usize, dt: f32) {
     };
     game.rare_phrase(words, Some(i), from, purple);
     game.cue(Cue::Slap);
-    abilities::add_feat(game, i, Ability::Octopus);
 }
 
 // A shot that is about to go in stops in mid-air, in a block of ice.
@@ -249,7 +248,6 @@ fn freeze(game: &mut Game, i: usize) {
             }
         }
     }
-    abilities::add_feat(game, i, Ability::DeepFreeze);
 }
 
 // Shots wade through the box.
@@ -340,7 +338,6 @@ pub(crate) fn swallow(game: &mut Game, i: usize) -> bool {
     let pos = game.players[i].pos;
     game.rare_phrase("WRONG DOOR!", Some(i), pos, color);
     game.cue(Cue::Portal);
-    abilities::add_feat(game, i, Ability::Portal);
     true
 }
 
@@ -350,7 +347,7 @@ mod tests {
 
     // The striker alone in front of an away keeper who has what `gives` hands them.
     fn shot(gives: &[Ability], y: f32, seed: u64) -> Game {
-        macroquad::rand::srand(seed);
+        crate::luck::srand(seed);
         let mut game = Game::new();
         for a in gives {
             game.players[9].abilities.push(*a);

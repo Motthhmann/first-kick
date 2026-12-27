@@ -1,5 +1,5 @@
-//! Abilities from upgrade cards that change how a player plays. Quality 3
-//! abilities count a feat; completing it unlocks their quality 4 version.
+//! Abilities from upgrade cards that change how a player plays, for as long as the card is
+//! in play. Those on a key are in `powers`.
 use crate::ai::nrm;
 use crate::*;
 
@@ -66,44 +66,16 @@ pub(crate) enum Ability {
     Wormhole,
     IceAge,
     Meteor,
-}
-
-pub(crate) struct Evolution {
-    pub(crate) into: Ability,
-    pub(crate) feats: u32,
-    pub(crate) task: &'static str,
-}
-
-pub(crate) fn evolution(ability: Ability) -> Option<Evolution> {
-    use Ability::*;
-    let (into, feats, task) = match ability {
-        Knuckleball => (ChaosBall, 2, "score 2 knuckleballs"),
-        Phantom => (HallOfMirrors, 4, "fool 4 defenders"),
-        BulletTime => (FrozenMoment, 2, "score 2 in slow motion"),
-        Maestro => (Puppeteer, 6, "complete 6 bent passes"),
-        Bulldozer => (WreckingBall, 6, "flatten 6 opponents"),
-        Snowball => (Avalanche, 5, "win 5 duels"),
-        RushKeeper => (TotalFootball, 3, "complete 3 passes upfield"),
-        RoboLeg => (Railgun, 2, "score 2 full-power goals"),
-        Wings => (Archangel, 4, "beat 4 defenders"),
-        Vampire => (VampireLord, 5, "win 5 duels"),
-        Magnet => (BlackHole, 5, "pick up 5 loose balls"),
-        HotPotato => (Inferno, 8, "complete 8 passes"),
-        NineLives => (CatKing, 6, "make 6 saves"),
-        Octopus => (Kraken, 5, "slap away 5 shots with a tentacle"),
-        Portal => (Wormhole, 2, "send 2 shots through the portal"),
-        DeepFreeze => (IceAge, 4, "freeze 4 shots"),
-        Comet => (Meteor, 2, "score 2 from far out"),
-        _ => return None,
-    };
-    Some(Evolution { into, feats, task })
-}
-
-/// What a quality 4 ability used to be.
-pub(crate) fn evolved_from(ability: Ability) -> Option<Ability> {
-    let abilities = upgrades::CARDS.iter().filter_map(|c| c.ability);
-    let mut from = abilities.filter(|a| evolution(*a).is_some_and(|e| e.into == ability));
-    from.next()
+    // On the newer paths
+    Ghost,
+    TrickOfLight,
+    Refraction,
+    Pinball,
+    Tilt,
+    Extinction,
+    Sphinx,
+    DragonOfLight,
+    DragonOfDarkness,
 }
 
 impl Player {
@@ -111,37 +83,9 @@ impl Player {
         self.abilities.contains(&ability)
     }
 
-    /// A finished feat whose quality 4 version has not been taken yet.
-    pub(crate) fn ready_to_evolve(&self) -> Option<Ability> {
-        self.feats.iter().find_map(|(ability, count)| {
-            evolution(*ability)
-                .filter(|e| *count >= e.feats && !self.has(e.into))
-                .map(|e| e.into)
-        })
-    }
-}
-
-pub(crate) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
-    let p = &mut game.players[i];
-    let Some(goal) = evolution(ability).filter(|e| p.has(ability) && !p.has(e.into)) else {
-        return;
-    };
-    let count = match p.feats.iter_mut().find(|(a, _)| *a == ability) {
-        Some((_, count)) => {
-            *count += 1;
-            *count
-        }
-        None => {
-            p.feats.push((ability, 1));
-            1
-        }
-    };
-    if count == goal.feats && p.side == Side::Home {
-        let (name, pos) = (p.name, p.pos);
-        let gold = Color::from_rgba(255, 214, 102, 255);
-        game.specialty_phrase("READY TO EVOLVE!", Some(i), pos, gold);
-        game.cue(Cue::Evolve);
-        game.toast(&format!("Give {name} your next upgrade to evolve it"));
+    /// Nobody pushes them over. They only fall over their own mistakes.
+    pub(crate) fn unmoved(&self) -> bool {
+        self.has(Ability::DragonOfDarkness)
     }
 }
 
@@ -149,7 +93,7 @@ pub(crate) fn add_feat(game: &mut Game, i: usize, ability: Ability) {
 pub(crate) struct Decoy {
     pub(crate) player: usize,
     pub(crate) pos: Vec2,
-    vel: Vec2,
+    pub(crate) vel: Vec2,
     pub(crate) life: f32,
 }
 
@@ -157,9 +101,8 @@ pub(crate) const DECOY_LIFE: f32 = 0.8;
 
 /// Called when a player bursts in `direction`.
 pub(crate) fn on_burst(game: &mut Game, i: usize, direction: Vec2) {
-    let p = &game.players[i];
-    let (side, pos) = (p.side, p.pos);
-    if p.has(Ability::Nutmeg) {
+    let pos = game.players[i].pos;
+    if game.players[i].has(Ability::Nutmeg) {
         game.players[i].nutmeg_open = true;
     }
     if !game.players[i].has(Ability::Phantom) {
@@ -179,17 +122,14 @@ pub(crate) fn on_burst(game: &mut Game, i: usize, direction: Vec2) {
             life: DECOY_LIFE,
         });
     }
-    let fooled = game
-        .players
-        .iter()
-        .any(|p| p.side != side && !p.keeper && p.pos.distance(pos) < 130.0);
-    if fooled {
-        add_feat(game, i, Ability::Phantom);
-    }
 }
 
-/// Speed of match time while a Bullet Time player charges a kick.
+/// Speed of match time while a Bullet Time player charges a kick, or somebody holds it
+/// still for a moment.
 pub(crate) fn match_speed(game: &mut Game, real_dt: f32) -> f32 {
+    if powers::slows_time(game) && !game.paused {
+        return 0.45;
+    }
     let Some(c) = game.ball.carrier.filter(|_| game.aim && !game.paused) else {
         return 1.0;
     };
@@ -232,6 +172,10 @@ fn aura(game: &Game, i: usize) -> f32 {
     if captain.is_some_and(|c| c.side == p.side && c.has(Ability::Captain)) {
         share += 0.10;
     }
+    // Everybody else wades through treacle, so at full speed they are twice as fast.
+    if p.using(powers::Power::SlowBurn) {
+        share += 1.1;
+    }
     let hole = |o: &Player| o.side != p.side && o.has(Ability::BlackHole);
     let mut others = game.players.iter();
     if others.any(|o| hole(o) && o.pos.distance(p.pos) < 130.0) {
@@ -269,8 +213,19 @@ fn pull_loose_ball(game: &mut Game, dt: f32) {
 }
 
 /// Bank Shot: off a wall a shot comes back faster, turned toward the goal, and the keeper
-/// has to read it all over again.
+/// has to read it all over again. Further along the path it does all of that better, and
+/// at the end of it the keeper never turns round.
 pub(crate) fn bank(game: &mut Game) {
+    let kicker = game.ball.kicker.map(|k| &game.players[k]);
+    let has = |a| kicker.is_some_and(|k| k.has(a));
+    let (most, faster) = if has(Ability::Tilt) {
+        (1.6, 1.45)
+    } else if has(Ability::Pinball) {
+        (1.2, 1.25)
+    } else {
+        (0.75, 1.12)
+    };
+    let stares = has(Ability::Tilt);
     let ball = &mut game.ball;
     let goal = ai::target_goal(ball.last_side);
     let keeper = game.players[if ball.last_side == Side::Home { 9 } else { 4 }].pos;
@@ -279,11 +234,11 @@ pub(crate) fn bank(game: &mut Game) {
     if ball.vel.dot(to) <= 0.0 {
         return;
     }
-    let turn = ball.vel.angle_between(to).clamp(-0.75, 0.75);
-    ball.vel = Vec2::from_angle(turn).rotate(ball.vel) * 1.12;
+    let turn = ball.vel.angle_between(to).clamp(-most, most);
+    ball.vel = Vec2::from_angle(turn).rotate(ball.vel) * faster;
     ball.rise = 0.0;
     ball.age = 0.0;
-    ball.keeper_reacted = false;
+    ball.keeper_reacted = stares;
     ball.keeper_checked = false;
 }
 
@@ -315,9 +270,9 @@ pub(crate) fn claw_away(game: &mut Game, keeper: usize) -> bool {
     true
 }
 
-/// Counts a save toward Nine Lives, and toward another life for the cat king.
+/// Counts a save toward another life for the cat king.
 pub(crate) fn on_save(game: &mut Game, keeper: usize) {
-    add_feat(game, keeper, Ability::NineLives);
+    rules::happened(game, keeper, rules::Event::Save);
     let k = &mut game.players[keeper];
     k.saves_banked += 1;
     if k.has(Ability::CatKing) && k.saves_banked.is_multiple_of(4) {
@@ -374,13 +329,15 @@ fn bulldoze(game: &mut Game, i: usize) {
         }
         let wrecking = game.players[i].has(Ability::WreckingBall);
         let v = &mut game.players[victim];
+        if v.unmoved() {
+            continue;
+        }
         v.stun_timer = 0.75;
         v.knock = direction * if wrecking { 420.0 } else { 180.0 };
         v.knock_spreads = wrecking;
         let pos = v.pos;
         game.players[i].stamina_now = (game.players[i].stamina_now - 8.0).max(0.0);
         game.phrase("OUT THE WAY!", Some(i), pos, WHITE);
-        add_feat(game, i, Ability::Bulldozer);
     }
 }
 
@@ -418,7 +375,6 @@ pub(crate) fn on_duel(game: &mut Game, winner: usize, loser: usize) {
         if lord {
             p.blood = (p.blood + 1.0).min(8.0);
         }
-        add_feat(game, winner, Ability::Vampire);
     }
     if game.players[loser].has(Ability::Cactus) {
         game.players[winner].stun_timer = 0.45;
@@ -429,7 +385,6 @@ pub(crate) fn on_duel(game: &mut Game, winner: usize, loser: usize) {
     if game.players[winner].has(Ability::Snowball) {
         let p = &mut game.players[winner];
         p.snowball = (p.snowball + 1.0).min(8.0);
-        add_feat(game, winner, Ability::Snowball);
     }
     let p = &mut game.players[loser];
     p.snowball *= if p.has(Ability::Avalanche) { 0.5 } else { 0.0 };

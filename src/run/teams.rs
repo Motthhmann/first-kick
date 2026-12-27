@@ -4,7 +4,6 @@
 use crate::ai::Weights;
 use crate::seed::Seed;
 use crate::*;
-use Ability as A;
 use PlayerRole::{
     Acrobat, Anchor, Enforcer, Engine, Keeper, Playmaker, Poacher, Rover, Sniper, Striker, Sweeper,
     Trickster, Wall, Winger,
@@ -12,7 +11,7 @@ use PlayerRole::{
 use UpgradeStat as S;
 
 /// One player the whole team is built around.
-struct Star {
+pub(crate) struct Star {
     place: usize,
     lean: &'static [(UpgradeStat, f32)],
     /// Column of their own look in the kit pictures.
@@ -21,24 +20,28 @@ struct Star {
 
 pub(crate) struct Team {
     pub(crate) name: &'static str,
+    /// How they like to play, in a few words.
+    pub(crate) style: &'static str,
     pub(crate) detail: &'static str,
     /// What to expect, in a few words each.
     pub(crate) habits: [&'static str; 3],
     /// How hard they are, from 1 to 5. Decides how late in a run they tend to turn up.
     pub(crate) threat: f32,
     /// Front, left, right, back and the keeper.
-    names: [&'static str; 5],
-    roles: [PlayerRole; 5],
-    star: Option<Star>,
+    pub(crate) names: [&'static str; 5],
+    pub(crate) roles: [PlayerRole; 5],
+    pub(crate) star: Option<Star>,
     // Added to everyone's stats.
-    lean: &'static [(UpgradeStat, f32)],
-    // Who has what. They bring the first few, and one more for every match played.
-    abilities: [(usize, Ability); RUN_LENGTH],
-    formation: usize,
+    pub(crate) lean: &'static [(UpgradeStat, f32)],
+    /// What each of them was born with, by its name in `traits`.
+    pub(crate) traits: [&'static str; 5],
+    // Who has which cards. They bring the first few, and one more for every match played.
+    pub(crate) cards: [(usize, &'static str); 10],
+    pub(crate) formation: usize,
     // Added to their skill in attack and defence.
-    skill: (f32, f32),
+    pub(crate) skill: (f32, f32),
     /// Their system: how these weights differ from the usual.
-    system: fn(&mut Weights),
+    pub(crate) system: fn(&mut Weights),
     /// Text colour that goes with the kit.
     pub(crate) color: Color,
     /// Sleeveless, so their arms show.
@@ -48,6 +51,7 @@ pub(crate) struct Team {
 pub(crate) const TEAMS: [Team; 16] = [
     Team {
         name: "The Dog & Duck",
+        style: "Route one",
         detail: "Pub side. Warmed up with a pint.",
         habits: [
             "Slow",
@@ -59,24 +63,38 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Poacher, Enforcer, Playmaker, Anchor, Wall],
         star: None,
         lean: &[(S::Tackle, 0.4), (S::Physique, 0.6), (S::Speed, -0.8)],
-        abilities: [
-            (3, A::Reckless),
-            (0, A::FoxInTheBox),
-            (1, A::Bulldozer),
-            (0, A::BankShot),
-            (2, A::GiveAndGo),
-            (4, A::BigPunch),
-            (3, A::Cactus),
-            (2, A::TargetMan),
+        traits: [
+            "Always Offside",
+            "Two Left Feet",
+            "Old Head",
+            "Homebird",
+            "Butterfingers",
+        ],
+        cards: [
+            (1, "Reckless"),
+            (0, "Fox in the Box"),
+            (1, "Bulldozer"),
+            (0, "Bank Shot"),
+            (2, "Give and Go"),
+            (4, "Big Punch"),
+            (3, "Cactus"),
+            (2, "Slow Burn"),
+            (1, "Ground Pound"),
+            (3, "Iron Curtain"),
         ],
         formation: 4,
         skill: (0.0, 0.0),
-        system: |w| w.pass_threshold = 0.58,
+        system: |w| {
+            w.pass_threshold = 0.58;
+            w.long_ball = 0.15;
+            w.dribble = -0.15;
+        },
         color: Color::from_hex(0x8fd0a4),
         bare_arms: false,
     },
     Team {
         name: "Fringe Benefits",
+        style: "Dribblers",
         detail: "Nobody understands them. Neither will your defence.",
         habits: ["Dribble at you", "Leave decoys behind", "Easy to outmuscle"],
         threat: 2.0,
@@ -84,24 +102,37 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Trickster, Winger, Trickster, Playmaker, Acrobat],
         star: None,
         lean: &[(S::Dribble, 0.3), (S::Speed, -0.5), (S::Physique, -1.0)],
-        abilities: [
-            (0, A::Phantom),
-            (1, A::Nutmeg),
-            (2, A::Phantom),
-            (3, A::Maestro),
-            (2, A::Nutmeg),
-            (0, A::HallOfMirrors),
-            (4, A::NineLives),
-            (1, A::Slipstream),
+        traits: [
+            "Show-off",
+            "Lone Wolf",
+            "Stage Fright",
+            "Daydreamer",
+            "Butterfingers",
+        ],
+        cards: [
+            (0, "Phantom"),
+            (2, "Nutmeg"),
+            (2, "Phantom"),
+            (3, "Maestro"),
+            (0, "Nutmeg"),
+            (0, "Hall of Mirrors"),
+            (4, "Deep Freeze"),
+            (1, "Slipstream"),
+            (2, "Blink"),
+            (1, "Turbo"),
         ],
         formation: 1,
         skill: (0.0, -0.06),
-        system: |w| w.pass_threshold = 0.72,
+        system: |w| {
+            w.pass_threshold = 0.70;
+            w.dribble = 0.45;
+        },
         color: Color::from_hex(0xf0788f),
         bare_arms: false,
     },
     Team {
         name: "Swole United",
+        style: "Straight through you",
         detail: "Leg day was cancelled for this.",
         habits: ["Run straight through you", "Win most duels", "Poor passers"],
         threat: 2.4,
@@ -114,24 +145,37 @@ pub(crate) const TEAMS: [Team; 16] = [
             (S::Pass, -1.2),
             (S::Vision, -1.0),
         ],
-        abilities: [
-            (3, A::Bulldozer),
-            (4, A::BigPunch),
-            (2, A::Bulldozer),
-            (0, A::Knuckleball),
-            (1, A::Snowball),
-            (3, A::WreckingBall),
-            (1, A::Reckless),
-            (0, A::RoboLeg),
+        traits: [
+            "Goal Hungry",
+            "Hot Head",
+            "Hard as Nails",
+            "Two Left Feet",
+            "Beanpole",
+        ],
+        cards: [
+            (2, "Bulldozer"),
+            (4, "Big Punch"),
+            (1, "Bulldozer"),
+            (0, "Knuckleball"),
+            (1, "Snowball"),
+            (2, "Wrecking Ball"),
+            (1, "Ground Pound"),
+            (0, "Robo Leg"),
+            (3, "Iron Curtain"),
+            (3, "Fortress"),
         ],
         formation: 3,
         skill: (-0.05, 0.03),
-        system: |w| w.pass_threshold = 0.74,
+        system: |w| {
+            w.pass_threshold = 0.74;
+            w.dribble = 0.10;
+        },
         color: Color::from_hex(0xff8d80),
         bare_arms: true,
     },
     Team {
         name: "Net Profit",
+        style: "Tiki-taka",
         detail: "Accountants. Every pass is a safe investment.",
         habits: [
             "Pass quickly",
@@ -152,24 +196,40 @@ pub(crate) const TEAMS: [Team; 16] = [
             (S::Iq, 1.0),
             (S::Physique, -0.4),
         ],
-        abilities: [
-            (1, A::Maestro),
-            (0, A::GiveAndGo),
-            (4, A::Quarterback),
-            (3, A::Interceptor),
-            (2, A::OnAString),
-            (1, A::Puppeteer),
-            (0, A::LongShot),
-            (2, A::HotPotato),
+        traits: [
+            "Eagle Eye",
+            "Provider",
+            "Pass and Move",
+            "Loudmouth",
+            "Glue Hands",
+        ],
+        cards: [
+            (1, "Maestro"),
+            (0, "Give and Go"),
+            (4, "Sergeant"),
+            (3, "Interceptor"),
+            (2, "Metronome"),
+            (1, "Puppeteer"),
+            (0, "Long Shot"),
+            (2, "Hot Potato"),
+            (1, "Perfect Pitch"),
+            (0, "Dead Eye"),
         ],
         formation: 0,
         skill: (0.18, 0.18),
-        system: |w| w.pass_threshold = 0.50,
+        system: |w| {
+            w.pass_threshold = 0.50;
+            w.patience = 0.6;
+            w.one_two = 0.5;
+            w.dribble = -0.35;
+            w.lead = 0.2;
+        },
         color: Color::from_hex(0xa9bddb),
         bare_arms: false,
     },
     Team {
         name: "Studio Five-a-Side",
+        style: "Dribblers",
         detail: "Here for the music. Stayed for the skill moves.",
         habits: [
             "Never stop running",
@@ -186,24 +246,38 @@ pub(crate) const TEAMS: [Team; 16] = [
             (S::Stamina, 0.6),
             (S::Tackle, -1.0),
         ],
-        abilities: [
-            (0, A::Nutmeg),
-            (4, A::RushKeeper),
-            (2, A::Snowball),
-            (1, A::GiveAndGo),
-            (0, A::Phantom),
-            (3, A::Slipstream),
-            (2, A::Avalanche),
-            (4, A::TotalFootball),
+        traits: [
+            "Show-off",
+            "Iron Lungs",
+            "Golden Left",
+            "Pass and Move",
+            "On a Roll",
+        ],
+        cards: [
+            (0, "Nutmeg"),
+            (4, "Rush Keeper"),
+            (2, "Snowball"),
+            (1, "Give and Go"),
+            (0, "Phantom"),
+            (3, "Slipstream"),
+            (2, "Avalanche"),
+            (4, "Total Football"),
+            (0, "Stunt Double"),
+            (1, "Perpetual Motion"),
         ],
         formation: 2,
         skill: (0.0, -0.04),
-        system: |w| w.pass_threshold = 0.64,
+        system: |w| {
+            w.pass_threshold = 0.64;
+            w.dribble = 0.30;
+            w.one_two = 0.2;
+        },
         color: Color::from_hex(0xff8cc0),
         bare_arms: false,
     },
     Team {
         name: "Crown Court",
+        style: "Wing play",
         detail: "Champions. They bring their own trophy.",
         habits: [
             "Good at everything",
@@ -221,24 +295,39 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Striker, Playmaker, Winger, Anchor, Keeper],
         star: None,
         lean: &[(S::Shot, 0.5), (S::Composure, 0.5), (S::Tackle, 0.2)],
-        abilities: [
-            (0, A::Knuckleball),
-            (2, A::Snowball),
-            (3, A::Bulldozer),
-            (1, A::Maestro),
-            (4, A::BigPunch),
-            (0, A::FirstTime),
-            (3, A::Captain),
-            (0, A::ChaosBall),
+        traits: [
+            "Big Game Player",
+            "Provider",
+            "Golden Left",
+            "Loudmouth",
+            "Unbeaten",
+        ],
+        cards: [
+            (0, "Knuckleball"),
+            (2, "Snowball"),
+            (3, "Iron Curtain"),
+            (1, "Maestro"),
+            (4, "Big Punch"),
+            (0, "First Time"),
+            (3, "Captain"),
+            (0, "Chaos Ball"),
+            (2, "Turbo"),
+            (4, "Second Sight"),
         ],
         formation: 0,
         skill: (-0.04, -0.03),
-        system: |w| w.pass_threshold = 0.60,
+        system: |w| {
+            w.pass_threshold = 0.60;
+            w.cross = 0.5;
+            w.lead = 0.4;
+            w.one_two = 0.2;
+        },
         color: Color::from_hex(0xc3a4f2),
         bare_arms: false,
     },
     Team {
         name: "Prima Donna FC",
+        style: "One-man team",
         detail: "Three butlers and one enormous ego.",
         habits: [
             "Everything goes to Maximilian",
@@ -260,27 +349,39 @@ pub(crate) const TEAMS: [Team; 16] = [
             kit: 17,
         }),
         lean: &[(S::Pass, 0.8), (S::Vision, 0.6), (S::Tackle, -0.4)],
-        abilities: [
-            (0, A::TargetMan),
-            (1, A::OnAString),
-            (0, A::Knuckleball),
-            (2, A::Maestro),
-            (0, A::FirstTime),
-            (3, A::GiveAndGo),
-            (2, A::Puppeteer),
-            (0, A::ChaosBall),
+        traits: [
+            "Goal Hungry",
+            "Provider",
+            "Provider",
+            "Provider",
+            "Loudmouth",
+        ],
+        cards: [
+            (0, "Target Man"),
+            (1, "On a String"),
+            (0, "Knuckleball"),
+            (2, "Maestro"),
+            (0, "First Time"),
+            (3, "Give and Go"),
+            (0, "Overcharge"),
+            (0, "Chaos Ball"),
+            (2, "Puppeteer"),
+            (1, "Slow Burn"),
         ],
         formation: 0,
         skill: (0.02, 0.0),
         system: |w| {
             w.pass_threshold = 0.52;
             w.feed = Some(squad::FRONT);
+            w.lead = 0.3;
+            w.dribble = -0.10;
         },
         color: Color::from_hex(0xf2c768),
         bare_arms: false,
     },
     Team {
         name: "Smash & Grab",
+        style: "Counter-attack",
         detail: "Nick it, then leg it.",
         habits: [
             "Two stay back, two stay up",
@@ -293,27 +394,39 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Winger, Anchor, Winger, Sweeper, Keeper],
         star: None,
         lean: &[(S::Speed, 0.1), (S::Pass, 0.2)],
-        abilities: [
-            (0, A::CounterPunch),
-            (3, A::Interceptor),
-            (2, A::CounterPunch),
-            (1, A::Magnet),
-            (0, A::Slipstream),
-            (4, A::Quarterback),
-            (2, A::Nutmeg),
-            (1, A::BlackHole),
+        traits: [
+            "Sprinter",
+            "Bears a Grudge",
+            "Always Offside",
+            "Loudmouth",
+            "Ice Cold",
+        ],
+        cards: [
+            (0, "Counter Punch"),
+            (3, "Interceptor"),
+            (2, "Counter Punch"),
+            (1, "Magnet"),
+            (0, "Slipstream"),
+            (2, "Pickpocket"),
+            (0, "Turbo"),
+            (1, "Black Hole"),
+            (4, "Clean Sheet"),
+            (3, "Lasso"),
         ],
         formation: 3,
         skill: (-0.03, 0.0),
         system: |w| {
             w.counter = 2.2;
             w.line = -0.10;
+            w.compact = 0.5;
+            w.lead = 0.3;
         },
         color: Color::from_hex(0xd3d6de),
         bare_arms: false,
     },
     Team {
         name: "The Number 9 Bus",
+        style: "Park the bus",
         detail: "Parked in front of goal since 1974.",
         habits: [
             "Everybody defends",
@@ -325,27 +438,39 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Poacher, Anchor, Anchor, Sweeper, Wall],
         star: None,
         lean: &[(S::Tackle, 0.6), (S::Speed, -0.4), (S::Dribble, -0.4)],
-        abilities: [
-            (4, A::Cutout),
-            (3, A::Interceptor),
-            (1, A::Cactus),
-            (2, A::Reckless),
-            (0, A::FoxInTheBox),
-            (3, A::JetSlide),
-            (4, A::NineLives),
-            (1, A::Bulldozer),
+        traits: [
+            "Big Game Player",
+            "Homebird",
+            "Homebird",
+            "Old Head",
+            "On a Roll",
+        ],
+        cards: [
+            (4, "Cardboard Twin"),
+            (3, "Interceptor"),
+            (1, "Cactus"),
+            (2, "Iron Curtain"),
+            (0, "Fox in the Box"),
+            (3, "Jet Slide"),
+            (1, "Barricade"),
+            (4, "Shutter"),
+            (4, "Octopus"),
+            (2, "Fortress"),
         ],
         formation: 4,
         skill: (-0.02, 0.06),
         system: |w| {
             w.line = -0.18;
             w.pass_threshold = 0.60;
+            w.compact = 0.9;
+            w.dribble = -0.20;
         },
         color: Color::from_hex(0xff9c86),
         bare_arms: false,
     },
     Team {
         name: "Cloud Nine",
+        style: "Route one",
         detail: "The ball has not touched the grass since kick-off.",
         habits: [
             "High balls all match",
@@ -364,27 +489,39 @@ pub(crate) const TEAMS: [Team; 16] = [
             (S::Tackle, 1.0),
             (S::Shot, 1.0),
         ],
-        abilities: [
-            (3, A::Airmail),
-            (0, A::TargetMan),
-            (2, A::Airmail),
-            (4, A::Quarterback),
-            (1, A::Wings),
-            (0, A::FirstTime),
-            (3, A::OnAString),
-            (1, A::Archangel),
+        traits: [
+            "Beanpole",
+            "Golden Left",
+            "Golden Left",
+            "Loudmouth",
+            "Beanpole",
+        ],
+        cards: [
+            (3, "Airmail"),
+            (0, "Target Man"),
+            (2, "Airmail"),
+            (4, "Quarterback"),
+            (1, "Wings"),
+            (0, "First Time"),
+            (3, "On a String"),
+            (4, "Launch"),
+            (0, "Giraffe Neck"),
+            (1, "Archangel"),
         ],
         formation: 1,
         skill: (0.10, 0.08),
         system: |w| {
             w.long_ball = 0.45;
             w.feed = Some(squad::FRONT);
+            w.cross = 0.4;
+            w.dribble = -0.25;
         },
         color: Color::from_hex(0xe0b98f),
         bare_arms: false,
     },
     Team {
         name: "High Noon",
+        style: "Shoot on sight",
         detail: "They shoot first. They also shoot second.",
         habits: [
             "Shoot from anywhere",
@@ -402,24 +539,37 @@ pub(crate) const TEAMS: [Team; 16] = [
             (S::Speed, 1.2),
             (S::Pass, 0.6),
         ],
-        abilities: [
-            (0, A::LongShot),
-            (1, A::LongShot),
-            (0, A::RoboLeg),
-            (2, A::BankShot),
-            (3, A::Cactus),
-            (2, A::BulletTime),
-            (0, A::Railgun),
-            (1, A::Knuckleball),
+        traits: [
+            "Eagle Eye",
+            "Eagle Eye",
+            "Ice Cold",
+            "Bears a Grudge",
+            "Unbeaten",
+        ],
+        cards: [
+            (0, "Long Shot"),
+            (1, "Long Shot"),
+            (0, "Robo Leg"),
+            (2, "Bank Shot"),
+            (3, "Lasso"),
+            (2, "Bullet Time"),
+            (0, "Railgun"),
+            (1, "Knuckleball"),
+            (2, "Dead Eye"),
+            (0, "Comet"),
         ],
         formation: 0,
         skill: (0.15, 0.15),
-        system: |w| w.range = 500.0,
+        system: |w| {
+            w.range = 500.0;
+            w.dribble = -0.10;
+        },
         color: Color::from_hex(0xe9b06a),
         bare_arms: false,
     },
     Team {
         name: "Press Gang",
+        style: "High press",
         detail: "All hands on your heels.",
         habits: [
             "Two chase the ball at all times",
@@ -428,18 +578,27 @@ pub(crate) const TEAMS: [Team; 16] = [
         ],
         threat: 3.6,
         names: ["Scurvy", "Bones", "Salty", "Barnacle", "Kraken"],
-        roles: [Engine, Engine, Enforcer, Engine, Acrobat],
+        roles: [Engine, Engine, Enforcer, Engine, Wall],
         star: None,
         lean: &[(S::Tackle, 0.4), (S::Stamina, 0.5), (S::Shot, 0.8)],
-        abilities: [
-            (1, A::JetSlide),
-            (2, A::Snowball),
-            (0, A::CounterPunch),
-            (4, A::Octopus),
-            (3, A::Interceptor),
-            (1, A::Vampire),
-            (2, A::Avalanche),
-            (0, A::HotPotato),
+        traits: [
+            "Iron Lungs",
+            "Early Bird",
+            "Hot Head",
+            "Iron Lungs",
+            "On a Roll",
+        ],
+        cards: [
+            (1, "Jet Slide"),
+            (2, "Snowball"),
+            (0, "Counter Punch"),
+            (4, "Octopus"),
+            (3, "Pickpocket"),
+            (1, "Vampire"),
+            (3, "Adrenaline"),
+            (2, "Avalanche"),
+            (0, "Hot Potato"),
+            (4, "Kraken"),
         ],
         formation: 2,
         skill: (0.0, 0.05),
@@ -452,6 +611,7 @@ pub(crate) const TEAMS: [Team; 16] = [
     },
     Team {
         name: "Total Nonsense",
+        style: "Total football, sort of",
         detail: "Nobody knows who plays where. Least of all them.",
         habits: [
             "Change formation all the time",
@@ -463,27 +623,38 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Trickster, Trickster, Poacher, Trickster, Acrobat],
         star: None,
         lean: &[(S::Tackle, -0.6), (S::Iq, -1.0)],
-        abilities: [
-            (0, A::BankShot),
-            (1, A::Nutmeg),
-            (2, A::Knuckleball),
-            (3, A::Phantom),
-            (4, A::BigPunch),
-            (2, A::ChaosBall),
-            (0, A::Nutmeg),
-            (3, A::HallOfMirrors),
+        traits: [
+            "Poser",
+            "Show-off",
+            "Always Offside",
+            "Daydreamer",
+            "Butterfingers",
+        ],
+        cards: [
+            (0, "Bank Shot"),
+            (1, "Nutmeg"),
+            (2, "Knuckleball"),
+            (3, "Phantom"),
+            (4, "Big Punch"),
+            (1, "Stunt Double"),
+            (2, "Chaos Ball"),
+            (3, "Hall of Mirrors"),
+            (0, "Nutmeg"),
+            (0, "Pinball"),
         ],
         formation: 2,
         skill: (0.0, -0.05),
         system: |w| {
             w.shuffle = 7.0;
             w.overload = true;
+            w.dribble = 0.25;
         },
         color: Color::from_hex(0xffc04d),
         bare_arms: false,
     },
     Team {
         name: "Ctrl Alt Defeat",
+        style: "Tiki-taka",
         detail: "Have you tried turning your defence off and on again?",
         habits: [
             "One touch, then pass",
@@ -500,24 +671,40 @@ pub(crate) const TEAMS: [Team; 16] = [
             (S::Iq, 1.5),
             (S::Dribble, -0.8),
         ],
-        abilities: [
-            (0, A::HotPotato),
-            (0, A::RoboLeg),
-            (1, A::GiveAndGo),
-            (3, A::Magnet),
-            (4, A::DeepFreeze),
-            (2, A::HotPotato),
-            (0, A::Railgun),
-            (0, A::Inferno),
+        traits: [
+            "Eagle Eye",
+            "Provider",
+            "Pass and Move",
+            "Loudmouth",
+            "Ice Cold",
+        ],
+        cards: [
+            (0, "Hot Potato"),
+            (0, "Robo Leg"),
+            (1, "Give and Go"),
+            (3, "Magnet"),
+            (4, "Second Sight"),
+            (2, "Hot Potato"),
+            (0, "Railgun"),
+            (0, "Inferno"),
+            (1, "Perfect Pitch"),
+            (3, "Grandmaster"),
         ],
         formation: 0,
         skill: (0.10, 0.04),
-        system: |w| w.pass_threshold = 0.40,
+        system: |w| {
+            w.pass_threshold = 0.42;
+            w.patience = 0.5;
+            w.one_two = 0.6;
+            w.dribble = -0.40;
+            w.lead = 0.3;
+        },
         color: Color::from_hex(0x7fe0d8),
         bare_arms: false,
     },
     Team {
         name: "Nosferatu Nil",
+        style: "Slow burn",
         detail: "Slow starters. Do not let it get dark.",
         habits: [
             "Get better as the clock runs",
@@ -529,24 +716,37 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Striker, Trickster, Winger, Enforcer, Acrobat],
         star: None,
         lean: &[(S::Speed, 0.3), (S::Tackle, 0.4), (S::Physique, 0.3)],
-        abilities: [
-            (3, A::Vampire),
-            (0, A::Vampire),
-            (2, A::Slipstream),
-            (1, A::Phantom),
-            (3, A::VampireLord),
-            (4, A::NineLives),
-            (0, A::VampireLord),
-            (2, A::CounterPunch),
+        traits: [
+            "Slow Starter",
+            "Slow Starter",
+            "Slow Starter",
+            "Bears a Grudge",
+            "Unbeaten",
+        ],
+        cards: [
+            (3, "Vampire"),
+            (0, "Vampire"),
+            (2, "Slipstream"),
+            (1, "Phantom"),
+            (1, "Blink"),
+            (3, "The Count"),
+            (4, "Deep Freeze"),
+            (0, "The Count"),
+            (2, "Counter Punch"),
+            (0, "Fashionably Late"),
         ],
         formation: 0,
         skill: (-0.06, -0.04),
-        system: |w| w.late = 0.075,
+        system: |w| {
+            w.late = 0.05;
+            w.dribble = 0.15;
+        },
         color: Color::from_hex(0xf26d7d),
         bare_arms: false,
     },
     Team {
         name: "Area 51-a-Side",
+        style: "Suffocation",
         detail: "This match never happened.",
         habits: [
             "The ball bends to them",
@@ -558,23 +758,70 @@ pub(crate) const TEAMS: [Team; 16] = [
         roles: [Trickster, Sniper, Playmaker, Sweeper, Rover],
         star: None,
         lean: &[(S::Vision, 0.8), (S::Iq, 1.0), (S::Shot, 0.3)],
-        abilities: [
-            (3, A::Magnet),
-            (0, A::Wings),
-            (2, A::OnAString),
-            (1, A::LongShot),
-            (3, A::BlackHole),
-            (4, A::Portal),
-            (0, A::Archangel),
-            (2, A::Magnet),
+        traits: [
+            "Show-off",
+            "Eagle Eye",
+            "Provider",
+            "Loudmouth",
+            "Glue Hands",
+        ],
+        cards: [
+            (3, "Magnet"),
+            (0, "Blink"),
+            (2, "On a String"),
+            (1, "Long Shot"),
+            (3, "Black Hole"),
+            (4, "Portal"),
+            (2, "Slow Burn"),
+            (2, "Magnet"),
+            (1, "Refraction"),
+            (4, "Wormhole"),
         ],
         formation: 3,
         skill: (0.02, 0.02),
-        system: |w| w.pass_threshold = 0.54,
+        system: |w| {
+            w.pass_threshold = 0.54;
+            w.compact = 0.4;
+            w.one_two = 0.3;
+            w.lead = 0.2;
+        },
         color: Color::from_hex(0x9be08a),
         bare_arms: false,
     },
 ];
+
+/// Teams of the leagues come after the ones that travel. Their outfits are drawn, not
+/// painted, so their kits start here.
+pub(crate) const DRAWN_KITS: usize = 100;
+
+pub(crate) fn team(id: usize) -> &'static Team {
+    static TRAVELLING: [Team; 16] = TEAMS;
+    static AT_HOME: [Team; 9] = bosses::BOSSES;
+    TRAVELLING
+        .get(id)
+        .unwrap_or_else(|| &AT_HOME[(id - TRAVELLING.len()) % AT_HOME.len()])
+}
+
+/// The team that owns a ground of a league.
+pub(crate) fn boss_of(league: usize, ground: usize) -> usize {
+    TEAMS.len() + league * 3 + ground
+}
+
+pub(crate) fn is_boss(id: usize) -> bool {
+    id >= TEAMS.len()
+}
+
+pub(crate) fn kit_of(id: usize) -> usize {
+    match id.checked_sub(TEAMS.len()) {
+        Some(boss) => DRAWN_KITS + boss,
+        None => id + 1,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn by_name(name: &str) -> Option<usize> {
+    (0..TEAMS.len() + bosses::BOSSES.len()).find(|id| team(*id).name == name)
+}
 
 // How far a team may turn up from where its threat belongs. Small keeps runs strictly
 // in order of threat, large mixes them up.
@@ -584,11 +831,22 @@ const SURPRISE: f32 = 0.85;
 /// 1 to 5. The closer a team's own threat is to it, the likelier the team is drawn, so
 /// two runs differ but the hard teams still wait near the end. New teams only need a
 /// threat to take part.
-pub(crate) fn draw_fixtures(seed: &Seed) -> [usize; RUN_LENGTH] {
-    let stream = seed.stream("fixtures", 0);
+pub(crate) fn draw_fixtures(seed: &Seed) -> Vec<usize> {
+    draw_between(seed, "fixtures", RUN_LENGTH, 1.0, 5.0)
+}
+
+/// So many teams, whose threat rises from one number to another.
+pub(crate) fn draw_between(
+    seed: &Seed,
+    purpose: &str,
+    count: usize,
+    first: f32,
+    last: f32,
+) -> Vec<usize> {
+    let stream = seed.stream(purpose, 0);
     let mut left: Vec<usize> = (0..TEAMS.len()).collect();
-    std::array::from_fn(|n| {
-        let wanted = 1.0 + 4.0 * n as f32 / (RUN_LENGTH - 1) as f32;
+    let draw = |n: usize| {
+        let wanted = first + (last - first) * n as f32 / (count - 1).max(1) as f32;
         let weight = |team: &usize| {
             let off = (TEAMS[*team].threat - wanted) / SURPRISE;
             (-off * off).exp()
@@ -600,70 +858,52 @@ pub(crate) fn draw_fixtures(seed: &Seed) -> [usize; RUN_LENGTH] {
             ticket <= 0.0
         });
         left.swap_remove(drawn.unwrap_or(0))
-    })
+    };
+    (0..count).map(draw).collect()
 }
 
-/// Every stat a player of this kind makes use of.
-fn used_stats(keeper: bool) -> &'static [UpgradeStat] {
-    if keeper {
-        &[
-            S::Dive,
-            S::Hands,
-            S::Height,
-            S::Agility,
-            S::Reaction,
-            S::Pass,
-        ]
-    } else {
-        &[
-            S::Shot,
-            S::Dribble,
-            S::Pass,
-            S::Tackle,
-            S::Physique,
-            S::Speed,
-            S::Stamina,
-            S::Vision,
-            S::Iq,
-            S::Composure,
-        ]
-    }
+/// How many of their cards a team brings: one more for every match of a run.
+fn cards_by(late: f32) -> usize {
+    1 + (late * (RUN_LENGTH - 1) as f32).round() as usize
 }
 
 /// Puts the team for the current match on the pitch as the away side.
 pub(crate) fn line_up(game: &mut Game) {
-    let team = &TEAMS[game.fixtures[game.stage - 1]];
+    let id = game.fixtures[game.stage - 1];
+    let team = team(id);
     game.players.truncate(5);
-    // From 0 in the first match to 1 in the last.
-    let late = (game.stage - 1) as f32 / (RUN_LENGTH - 1) as f32;
+    // From 0 in the first match of a cup to 1 in the last.
+    let late = game.late();
     for (place, name) in team.names.iter().enumerate() {
         let role = team.roles[place];
         let earlier = team.roles[..place].iter().filter(|r| **r == role);
         let mut p = squad::recruit(name, role, earlier.count(), Side::Away);
         let star = team.star.as_ref().filter(|s| s.place == place);
-        p.kit = star.map_or(game.fixtures[game.stage - 1] + 1, |s| s.kit);
+        p.kit = star.map_or(kit_of(id), |s| s.kit);
         // Below your own five in the first match, then better every match. The steps
         // are largest early on, when your upgrades count most.
         let first = 0.25 * (1.0 - late).powi(6);
         let level =
             1.85 * late.powf(0.8) + 0.4 * late.powi(4) - first - if p.keeper { 0.55 } else { 0.8 };
         let own = star.map_or(&[][..], |s| s.lean);
-        for stat in used_stats(p.keeper) {
+        for stat in squad::used_stats(p.keeper) {
+            if p.keeper && matches!(stat, S::Stamina | S::Vision | S::Iq) {
+                continue;
+            }
             let leans = team.lean.iter().chain(own).filter(|(s, _)| s == stat);
             let lean: f32 = leans.map(|(_, by)| by).sum();
-            let value = p.stats.get_mut(*stat);
-            *value = (*value + level + lean).clamp(1.0, 10.0);
+            p.extra.push((*stat, level + lean));
         }
-        let known = team.abilities.iter().take(game.stage);
-        let mine = known.filter(|(owner, _)| *owner == place);
-        p.abilities = mine.map(|(_, ability)| *ability).collect();
+        p.person.traits.extend(traits::by_name(team.traits[place]));
+        let known = team.cards.iter().take(cards_by(late));
+        for (_, title) in known.filter(|(owner, _)| *owner == place) {
+            upgrades::grant(&mut p, title);
+        }
+        upgrades::rebuild(&mut p);
         game.players.push(p);
     }
-    let level = ai::Skill::opponents(late);
-    game.skill[1] = ai::Skill {
-        attack: level.attack + team.skill.0,
-        defence: level.defence + team.skill.1,
-    };
+    game.skill[1] = mind::Skill::opponents(late, game.settings.difficulty);
+    game.skill[1].add(team.skill.0, team.skill.1);
     game.formations[1] = team.formation;
     game.weights[1] = Weights::default();
     (team.system)(&mut game.weights[1]);
@@ -678,6 +918,7 @@ mod tests {
         let runs: Vec<_> = (0..300)
             .map(|n| draw_fixtures(&Seed::typed(&format!("RUN{n}")).unwrap()))
             .collect();
+        assert!(runs.iter().all(|run| run.len() == RUN_LENGTH));
         let mut average = [0.0; RUN_LENGTH];
         let mut seen = [0; TEAMS.len()];
         for run in &runs {
@@ -705,7 +946,7 @@ mod tests {
     #[test]
     fn every_team_lines_up_complete_and_gets_stronger_and_smarter() {
         for (team, about) in TEAMS.iter().enumerate() {
-            let mut before = (0.0, 0, 0.0);
+            let mut before = (f32::MIN, 0, 0.0);
             for stage in 1..=RUN_LENGTH {
                 let mut game = Game::new();
                 game.stage = stage;
@@ -715,29 +956,29 @@ mod tests {
                 assert!(game.players[9].keeper && !game.players[8].keeper);
                 let away = &game.players[5..];
                 assert!(away.iter().all(|p| p.side == Side::Away));
-                let total: f32 = away[..4].iter().map(|p| p.stats.iq + p.stats.speed).sum();
-                let abilities: usize = away.iter().map(|p| p.abilities.len()).sum();
-                assert_eq!(abilities, stage);
-                let now = (total, abilities, game.skill[1].attack);
-                assert!(now.0 > before.0 && now.1 > before.1 && now.2 > before.2);
+                let total: f32 = away[..4]
+                    .iter()
+                    .flat_map(|p| &p.extra)
+                    .map(|(_, by)| by)
+                    .sum();
+                let cards: usize = away.iter().map(|p| p.cards.len()).sum();
+                assert!(cards >= stage, "{}", about.name);
+                assert!(away.iter().all(|p| p.person.traits.len() == 1));
+                let now = (total, cards, game.skill[1].attack);
+                assert!(now.0 > before.0 && now.1 >= before.1 && now.2 > before.2);
                 before = now;
             }
-            // Nobody has something twice, or grown out of an ability they never had.
-            for (n, (place, ability)) in about.abilities.iter().enumerate() {
-                let earlier: Vec<Ability> = about.abilities[..n]
-                    .iter()
-                    .filter(|(owner, _)| owner == place)
-                    .map(|(_, a)| *a)
-                    .collect();
-                assert!(!earlier.contains(ability), "{}: {ability:?}", about.name);
-                let keeper = upgrades::card_of(*ability).keeper;
-                assert_eq!(keeper, *place == 4, "{}: {ability:?}", about.name);
-                let grown = upgrades::card_of(*ability).quality == 4;
-                let root = earlier
-                    .iter()
-                    .any(|a| abilities::evolution(*a).is_some_and(|e| e.into == *ability));
-                assert!(!grown || root, "{}: {ability:?} from nothing", about.name);
+            // Everybody gets something they can use, and nothing twice.
+            let mut mates = Vec::new();
+            for (n, (place, title)) in about.cards.iter().enumerate() {
+                assert!(!about.cards[..n].contains(&(*place, *title)), "{title}");
+                let card = upgrades::by_title(title).unwrap_or_else(|| panic!("{title}?"));
+                let mut p = squad::recruit("x", about.roles[*place], 0, Side::Away);
+                assert!(card.suits(&p), "{}: {title}", about.name);
+                upgrades::grant(&mut p, title);
+                mates.push(card.power.is_some());
             }
+            assert!(mates.contains(&true), "{} have no key", about.name);
         }
     }
 }

@@ -18,6 +18,12 @@ pub(crate) struct Settings {
     pub(crate) switch_to_cursor: bool,
     /// Slides go where the mouse points instead of at the ball.
     pub(crate) slide_to_cursor: bool,
+    /// Teammates use their own abilities while they do not have the ball.
+    pub(crate) mates_use: bool,
+    /// Says so when an ability has recovered.
+    pub(crate) power_notes: bool,
+    /// How well the other teams think, by position in `mind::DIFFICULTIES`.
+    pub(crate) difficulty: usize,
     /// Positions in `VOLUMES`.
     pub(crate) effects: usize,
     pub(crate) crowd: usize,
@@ -50,6 +56,9 @@ impl Default for Settings {
             hints: true,
             switch_to_cursor: false,
             slide_to_cursor: false,
+            mates_use: true,
+            power_notes: true,
+            difficulty: 2,
             effects: 2,
             crowd: 2,
             cups: 0,
@@ -59,11 +68,12 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 7] {
+    fn numbers(&mut self) -> [(&'static str, &mut usize, usize); 8] {
         [
             ("speed", &mut self.speed, SPEEDS.len()),
             ("length", &mut self.length, LENGTHS.len()),
             ("goals", &mut self.goals, GOALS.len()),
+            ("difficulty", &mut self.difficulty, mind::DIFFICULTIES.len()),
             ("effects", &mut self.effects, VOLUMES.len()),
             ("crowd", &mut self.crowd, VOLUMES.len()),
             ("cups", &mut self.cups, usize::MAX),
@@ -71,13 +81,15 @@ impl Settings {
         ]
     }
 
-    fn flags(&mut self) -> [(&'static str, &mut bool); 5] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 7] {
         [
             ("fullscreen", &mut self.fullscreen),
             ("shouts", &mut self.shouts),
             ("hints", &mut self.hints),
             ("switch_to_cursor", &mut self.switch_to_cursor),
             ("slide_to_cursor", &mut self.slide_to_cursor),
+            ("mates_use", &mut self.mates_use),
+            ("power_notes", &mut self.power_notes),
         ]
     }
 
@@ -154,6 +166,9 @@ mod tests {
             hints: false,
             switch_to_cursor: true,
             slide_to_cursor: true,
+            mates_use: false,
+            power_notes: false,
+            difficulty: 3,
             effects: 0,
             crowd: 3,
             cups: 12,

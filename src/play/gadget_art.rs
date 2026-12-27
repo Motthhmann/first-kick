@@ -33,8 +33,26 @@ pub(crate) enum Gear {
     Beret,
     Comet,
     Meteor,
+    // The best cards of the second book.
+    Dino,
+    Castle,
+    Queen,
+    Skyline,
+    Slots,
+    Bull,
+    Sphinx,
+    Stunt,
+    Crystal,
+    Alarm,
+    General,
+    Matador,
+    Soul,
+    Light,
+    Dark,
+    Loot,
 }
-const COLUMNS: f32 = 21.0;
+// How many of them the sheet has on one line. A line is two pictures high.
+const COLUMNS: usize = 19;
 
 thread_local! {
     static SHEETS: [Texture2D; 2] = [
@@ -43,6 +61,9 @@ thread_local! {
     ];
     static CUP: Texture2D =
         Texture2D::from_file_with_format(include_bytes!("../../assets/sprites/cup.png"), None);
+    // What the three leagues play for.
+    static TROPHIES: Texture2D =
+        Texture2D::from_file_with_format(include_bytes!("../../assets/sprites/trophies.png"), None);
 }
 
 /// One picture, two units to each side of `at`. `pixels` is how large a unit is on the
@@ -50,12 +71,17 @@ thread_local! {
 fn picture(gear: Gear, behind: bool, at: Vec2, size: Vec2, pixels: f32, turn: f32, tint: Color) {
     SHEETS.with(|sheets| {
         let sheet = &sheets[(pixels >= 40.0) as usize];
-        let cell = sheet.width() / COLUMNS;
-        let row = if behind { 0.0 } else { cell };
+        let cell = sheet.width() / COLUMNS as f32;
+        let line = gear as usize / COLUMNS * 2 + !behind as usize;
         let all = size * 4.0;
         let params = DrawTextureParams {
             dest_size: Some(all),
-            source: Some(Rect::new(cell * gear as usize as f32, row, cell, cell)),
+            source: Some(Rect::new(
+                cell * (gear as usize % COLUMNS) as f32,
+                cell * line as f32,
+                cell,
+                cell,
+            )),
             rotation: turn,
             ..Default::default()
         };
@@ -89,15 +115,29 @@ pub(crate) fn draw_cup(center: Vec2, height: f32, tint: Color) {
     cup((get_time() * 9.0) as usize % 24, center, height, tint);
 }
 
-/// The same standing still, seen from the front.
-pub(crate) fn draw_still_cup(center: Vec2, height: f32, tint: Color) {
-    cup(0, center, height, tint);
+/// The Moth Cup, or what one of the leagues has instead, standing still.
+pub(crate) fn draw_trophy(league: Option<usize>, center: Vec2, height: f32, tint: Color) {
+    match league {
+        None => cup(0, center, height, tint),
+        Some(league) => cell_of(&TROPHIES, league, center, height, tint),
+    }
 }
 
 fn cup(frame: usize, center: Vec2, height: f32, tint: Color) {
+    cell_of(&CUP, frame, center, height, tint);
+}
+
+// One picture of a sheet with eight to a row.
+fn cell_of(
+    sheet: &'static std::thread::LocalKey<Texture2D>,
+    frame: usize,
+    center: Vec2,
+    height: f32,
+    tint: Color,
+) {
     let cell = 320.0;
     let size = height * 1.07;
-    CUP.with(|sheet| {
+    sheet.with(|sheet| {
         let (x, y) = ((frame % 8) as f32 * cell, (frame / 8) as f32 * cell);
         let params = DrawTextureParams {
             dest_size: Some(vec2(size, size)),

@@ -1,11 +1,11 @@
 //! Skill moves on the ball. The defenders ahead decide the move: none gives a
 //! burst, one a roulette around them, two or more a zigzag between them. The
 //! path is steered around where each defender is now, not where they were.
-use crate::abilities::{add_feat, on_burst};
+use crate::abilities::on_burst;
 use crate::ai::{clamp_pitch, nrm, player_speed, steer};
 use crate::duel::max_pressure;
+use crate::luck::gen_range;
 use crate::*;
-use macroquad::rand::gen_range;
 use std::f32::consts::TAU;
 
 const COST: f32 = 18.0;
@@ -85,8 +85,12 @@ pub(crate) fn start(game: &mut Game, i: usize, direction: Vec2) -> bool {
     p.dribble_dir = direction;
     p.gates = gates;
     game.pressure = (game.pressure - relief).max(0.0);
+    game.stats.teams[game.players[i].side.idx()].skill_moves += 1;
     game.spark_burst(game.players[i].pos, Color::from_rgba(175, 242, 255, 230), 7);
     on_burst(game, i, direction);
+    if game.players[i].has(Ability::DragonOfDarkness) {
+        dragons::claw_past(game, i, direction);
+    }
     game.cue(Cue::Whoosh);
     true
 }
@@ -101,7 +105,8 @@ pub(crate) fn advance(game: &mut Game, i: usize, dt: f32) {
             // Past them: they are wrong-footed for a moment.
             game.players[i].gates.remove(0);
             game.players[i].record.dribbles += 1;
-            add_feat(game, i, Ability::Wings);
+            game.stats.teams[game.players[i].side.idx()].beaten += 1;
+            rules::happened(game, i, rules::Event::Beat);
             let d = &mut game.players[defender];
             d.run_target = d.pos;
             d.run_timer = 0.38;

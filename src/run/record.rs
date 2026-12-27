@@ -2,10 +2,12 @@
 //! into a match rating out of 10.
 use crate::*;
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub(crate) struct Record {
     pub(crate) matches: u32,
     pub(crate) goals: u32,
+    /// Those from further out than most would shoot.
+    pub(crate) long_goals: u32,
     pub(crate) own_goals: u32,
     pub(crate) assists: u32,
     pub(crate) shots: u32,
@@ -35,34 +37,60 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    // Everything that adds up, always in this order.
+    fn counts(&mut self) -> [&mut u32; 21] {
+        [
+            &mut self.goals,
+            &mut self.long_goals,
+            &mut self.own_goals,
+            &mut self.assists,
+            &mut self.shots,
+            &mut self.on_target,
+            &mut self.passes,
+            &mut self.passes_done,
+            &mut self.high,
+            &mut self.high_done,
+            &mut self.crosses_done,
+            &mut self.key_passes,
+            &mut self.tackles,
+            &mut self.interceptions,
+            &mut self.dribbles,
+            &mut self.lost,
+            &mut self.headers,
+            &mut self.saves,
+            &mut self.held,
+            &mut self.conceded,
+            &mut self.wins,
+        ]
+    }
+
     /// Adds a finished match to a run.
     pub(crate) fn add(&mut self, m: &Record, rating: f32) {
         self.matches += 1;
         self.ratings += rating;
-        for (total, value) in [
-            (&mut self.goals, m.goals),
-            (&mut self.own_goals, m.own_goals),
-            (&mut self.assists, m.assists),
-            (&mut self.shots, m.shots),
-            (&mut self.on_target, m.on_target),
-            (&mut self.passes, m.passes),
-            (&mut self.passes_done, m.passes_done),
-            (&mut self.high, m.high),
-            (&mut self.high_done, m.high_done),
-            (&mut self.crosses_done, m.crosses_done),
-            (&mut self.key_passes, m.key_passes),
-            (&mut self.tackles, m.tackles),
-            (&mut self.interceptions, m.interceptions),
-            (&mut self.dribbles, m.dribbles),
-            (&mut self.lost, m.lost),
-            (&mut self.headers, m.headers),
-            (&mut self.saves, m.saves),
-            (&mut self.held, m.held),
-            (&mut self.conceded, m.conceded),
-            (&mut self.wins, m.wins),
-        ] {
-            *total += value;
+        let mut one = *m;
+        for (total, value) in self.counts().into_iter().zip(one.counts()) {
+            *total += *value;
         }
+    }
+
+    /// A run in one line, for the save file.
+    pub(crate) fn to_text(self) -> String {
+        let mut own = self;
+        let counts: Vec<String> = own.counts().iter().map(|n| n.to_string()).collect();
+        format!("{},{},{}", self.matches, self.ratings, counts.join(","))
+    }
+
+    pub(crate) fn from_text(text: &str) -> Self {
+        let mut run = Self::default();
+        let mut parts = text.split(',');
+        run.matches = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let ratings: Option<f32> = parts.next().and_then(|n| n.parse().ok());
+        run.ratings = ratings.filter(|r| r.is_finite()).unwrap_or(0.0);
+        for (slot, value) in run.counts().into_iter().zip(parts) {
+            *slot = value.parse().unwrap_or(0);
+        }
+        run
     }
 
     /// The average rating over a run.
@@ -192,5 +220,7 @@ mod tests {
         run.add(&m, 6.0);
         assert!(run.matches == 2 && run.goals == 4 && run.passes == 10);
         assert_eq!(run.average(), 7.0);
+        assert_eq!(Record::from_text(&run.to_text()), run);
+        assert_eq!(Record::from_text("nonsense"), Record::default());
     }
 }

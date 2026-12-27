@@ -5,8 +5,8 @@
 use crate::abilities::on_duel;
 use crate::ai::nrm;
 use crate::dribble::Move;
+use crate::luck::gen_range;
 use crate::*;
-use macroquad::rand::gen_range;
 
 const FILL_PER_SECOND: f32 = 75.0;
 const DRAIN_PER_SECOND: f32 = 45.0;
@@ -46,6 +46,9 @@ fn fill_rate(defender: &Player, distance: f32) -> f32 {
 /// Opponents close enough to press the carrier, nearest first.
 pub(crate) fn pressers(game: &Game, carrier: usize) -> Vec<(usize, f32)> {
     let victim = &game.players[carrier];
+    if victim.using(powers::Power::Vanish) {
+        return Vec::new();
+    }
     let mut near: Vec<(usize, f32)> = game
         .players
         .iter()
@@ -68,7 +71,14 @@ pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
     }
     let near = pressers(game, c);
     let Some(&(winner, _)) = near.first() else {
-        game.pressure = (game.pressure - DRAIN_PER_SECOND * dt).max(0.0);
+        // Doubles made of light get in the way, but they take the ball off nobody.
+        let most = max_pressure(&game.players[c]) * 0.9;
+        let crowd = dragons::crowding(game, c) * dt;
+        game.pressure = if crowd > 0.0 {
+            game.pressure.max((game.pressure + crowd).min(most))
+        } else {
+            (game.pressure - DRAIN_PER_SECOND * dt).max(0.0)
+        };
         return;
     };
     // Weaker computer defenders press less effectively than the player does.
@@ -81,7 +91,8 @@ pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
         .iter()
         .zip(EXTRA_DEFENDER_SHARE)
         .map(|((i, distance), share)| fill_rate(&game.players[*i], *distance) * share * effort(*i))
-        .sum();
+        .sum::<f32>()
+        + dragons::crowding(game, c);
     let holder = &game.players[c];
     let flying = holder.is_sprinting && holder.has(Ability::Wings);
     let fill = fill * if flying { 0.55 } else { 1.0 };
@@ -93,11 +104,13 @@ pub(crate) fn update_pressure(game: &mut Game, dt: f32) {
     }
 }
 
-fn win_ball(game: &mut Game, winner: usize, loser: usize) {
+pub(crate) fn win_ball(game: &mut Game, winner: usize, loser: usize) {
     let spot = game.players[loser].pos;
     game.cue(Cue::Tackle);
     game.players[winner].record.tackles += 1;
     game.players[loser].record.lost += 1;
+    rules::happened(game, winner, rules::Event::Tackle);
+    rules::happened(game, loser, rules::Event::Lost);
     on_duel(game, winner, loser);
     game.set_possession(winner);
     let victim = &mut game.players[loser];
@@ -284,7 +297,7 @@ mod tests {
             for (offset, wins) in [(-6.0, false), (6.0, true)] {
                 // The outcome must not depend on luck.
                 for seed in 0..30 {
-                    macroquad::rand::srand(seed);
+                    crate::luck::srand(seed);
                     let mut game = duel();
                     let needed = tackle_zone(&game.players[8]) * max_pressure(&game.players[0]);
                     let before = needed - slide_hit(&game.players[8], power) + offset;

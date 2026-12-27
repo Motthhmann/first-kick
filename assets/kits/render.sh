@@ -24,22 +24,25 @@ render_all() {
   wait
 }
 
-# pack SHEET "column names" "row names"
+# pack SHEET "column names" "row names" [HOW MANY TO A LINE]
 pack() {
-  local s in rows stack n row name f count
+  local s in rows stack n row name f lines k from all=($2) wide
+  wide=${4:-${#all[@]}}
   for s in 320 128; do
     ffmpeg -v error -y -f lavfi -i "color=c=black@0:s=${s}x${s},format=rgba" -frames:v 1 "$out/blank.$s.png"
-    in=() rows="" stack="" n=0
-    for row in $3; do
-      count=0
-      for name in $2; do
-        f="$out/${name}_$row.$s.png"
-        [ -f "$f" ] || f="$out/blank.$s.png"
-        in+=(-i "$f"); rows+="[$n]"; n=$((n + 1)); count=$((count + 1))
+    in=() rows="" stack="" n=0 lines=0
+    for ((from = 0; from < ${#all[@]}; from += wide)); do
+      for row in $3; do
+        for ((k = from; k < from + wide; k++)); do
+          name=${all[k]:-nobody}
+          f="$out/${name}_$row.$s.png"
+          [ -f "$f" ] || f="$out/blank.$s.png"
+          in+=(-i "$f"); rows+="[$n]"; n=$((n + 1))
+        done
+        rows+="hstack=$wide[l$lines];"; stack+="[l$lines]"; lines=$((lines + 1))
       done
-      rows+="hstack=$count[$row];"; stack+="[$row]"
     done
-    ffmpeg -v error -y "${in[@]}" -filter_complex "${rows}${stack}vstack=$(echo $3 | wc -w),format=rgba" -compression_level 9 "../sprites/$1_$s.png"
+    ffmpeg -v error -y "${in[@]}" -filter_complex "${rows}${stack}vstack=$lines,format=rgba" -compression_level 9 "../sprites/$1_$s.png"
   done
   ls -la ../sprites/$1_*.png
 }

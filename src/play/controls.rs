@@ -1,13 +1,13 @@
 use crate::ai::{clamp_pitch, nrm};
 use crate::dribble::{self, Move, knock_on};
 use crate::duel::slide_tackle;
+use crate::luck::gen_range;
 use crate::passing::{
     HIGH, aerial_speed, pass_safety, pass_speed, shot_speed, through_speed, travel_time,
 };
 use crate::render::{formation_button, switch_button};
 use crate::squad::FORMATIONS;
 use crate::*;
-use macroquad::rand::gen_range;
 
 pub(crate) fn movement_input() -> (Vec2, bool) {
     let axis = |minus, plus| is_key_down(plus) as i32 as f32 - is_key_down(minus) as i32 as f32;
@@ -74,6 +74,13 @@ pub(crate) fn planned_kick(game: &Game, cursor: Vec2) -> Option<Kick> {
 /// What this player would do with the ball, given where the cursor is.
 pub(crate) fn kick_toward(game: &Game, carrier: usize, cursor: Vec2) -> Option<Kick> {
     let p = &game.players[carrier];
+    // A double made of light plays it straight back.
+    let mates = (0..5).filter(|i| *i != carrier);
+    let mate = mates.map(|i| game.players[i].pos.distance(cursor));
+    let closest = mate.fold(FEET_RANGE, f32::min);
+    if let Some(light) = dragons::light_at(game, p.side, cursor, closest) {
+        return Some(dragons::pass_to_light(game, light));
+    }
     let target = receiver_for(game, carrier, cursor);
     // Right on the goal line there is nobody to pass to.
     let to_feet = target.is_some_and(|(_, through)| !through) && cursor.x < W - 70.0;
@@ -148,15 +155,22 @@ pub(crate) fn release_aim(game: &mut Game, cursor: Vec2) {
         return;
     };
     let pos = game.players[carrier].pos;
-    let (receiver, through) = (kick.receiver, kick.through);
+    let (receiver, through, shot) = (kick.receiver, kick.through, kick.shot);
     game.receiver = None;
     // Control moves to the receiver with the ball.
     if let Some(receiver) = receiver.filter(|r| game.playable(*r)) {
         game.selected = receiver;
     }
+    let short = pos.distance(kick.to) < 340.0 && !kick.aerial;
     game.strike(carrier, kick);
-    if receiver.is_some() {
-        let words = if through {
+    // Whoever let it go does not stand and watch: they offer the return.
+    if let Some(receiver) = receiver.filter(|_| short) {
+        crate::mind::give_and_go(game, carrier, receiver);
+    }
+    if receiver.is_some() || !shot {
+        let words = if receiver.is_none() {
+            ["AND BACK!", "OFF THE LIGHT!", "1-2!"]
+        } else if through {
             ["RUN ONTO IT!", "THREADING IT!", "IN BEHIND!"]
         } else {
             ["HERE YOU GO!", "1-2!", "TO FEET!"]
@@ -249,6 +263,9 @@ pub(crate) fn handle_inputs(game: &mut Game, dt: f32) {
     if is_key_pressed(KeyCode::Q) || is_mouse_button_pressed(MouseButton::Middle) {
         send_runner(game, cursor);
     }
+    if is_key_pressed(KeyCode::F) {
+        press_the_key(game);
+    }
 
     game.lofted = is_key_down(KeyCode::Space);
     if game.mouse_busy {
@@ -335,6 +352,34 @@ pub(crate) fn handle_inputs(game: &mut Game, dt: f32) {
     }
 }
 
+/// Uses the ability of whoever is selected, or says why not.
+pub(crate) fn press_the_key(game: &mut Game) {
+    let i = game.selected;
+    // Whoever runs goes that way. Otherwise, and for what is put somewhere, the mouse says
+    // where.
+    let p = &mut game.players[i];
+    if p.vel.length() <= 40.0 || p.power.is_some_and(powers::Power::is_aimed) {
+        let way = cursor_on_pitch() - p.pos;
+        p.facing = way.try_normalize().unwrap_or(p.facing);
+    }
+    if powers::activate(game, i) {
+        return;
+    }
+    let p = &game.players[i];
+    let text = match p.power {
+        None => format!("{} has no active ability", p.name),
+        Some(power) if p.power_wait > 0.0 => {
+            let (name, left) = (powers::title(power), p.power_wait.ceil());
+            format!("{name} is ready in {left:.0}")
+        }
+        Some(_) if p.stun_timer > 0.0 || p.iced > 0.0 => "Not while they are down".to_owned(),
+        Some(powers::Power::Launch) => "Only with the ball".to_owned(),
+        Some(_) => "Nobody close enough".to_owned(),
+    };
+    game.toast(&text);
+    game.cue(Cue::Deny);
+}
+
 // How long a teammate keeps going for a spot they were sent to.
 const RUN_LIFE: f32 = 6.0;
 
@@ -349,7 +394,7 @@ pub(crate) fn send_runner(game: &mut Game, cursor: Vec2) {
     }
     let to = clamp_pitch(cursor, PLAYER_R);
     let same = |run: &Option<Run>| run.is_some_and(|r| r.to.distance(to) < FEET_RANGE);
-    if let Some(run) = game.runs.iter_mut().find(|r| same(r)) {
+    if let Some(run) = game.runs[..4].iter_mut().find(|r| same(r)) {
         *run = None;
         game.cue(Cue::Back);
         return;
@@ -360,9 +405,10 @@ pub(crate) fn send_runner(game: &mut Game, cursor: Vec2) {
             && game.ball.aim_target != Some(*i)
             && game.players[*i].stun_timer <= 0.0
     };
-    // Whoever has no run yet goes first.
+    // Whoever has not been sent anywhere yet goes first.
     let cost = |i: usize| {
-        let busy = if game.runs[i].is_some() { 100.0 } else { 0.0 };
+        let sent = game.runs[i].is_some_and(|r| r.kind == RunKind::Sent);
+        let busy = if sent { 100.0 } else { 0.0 };
         travel_time(&game.players[i], to) + busy
     };
     let Some(i) = (0..4)
@@ -376,6 +422,7 @@ pub(crate) fn send_runner(game: &mut Game, cursor: Vec2) {
         to,
         life: RUN_LIFE,
         waited: 0.0,
+        kind: RunKind::Sent,
     });
     let words = ["ON MY WAY!", "GOING!", "PLAY ME IN!", "I SEE IT!"];
     let pos = game.players[i].pos;

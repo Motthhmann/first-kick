@@ -2,39 +2,50 @@ use crate::ai::{clamp_pitch, in_corner, nrm, player_speed, steer, update_ai};
 use crate::dribble;
 use crate::keeper::{arm_reach, in_own_box};
 use crate::passing::{LANDING_SPEED, home_in, intercept};
+use crate::upgrades::Deal;
 use crate::*;
 
 // Close the match and return the phase that comes next.
 fn finish_match(game: &mut Game, winner: Side) -> Phase {
     game.finished = Some(game.stats);
     game.winner = Some(winner);
-    game.win_pick = winner == Side::Home && game.stage < RUN_LENGTH;
+    game.deal = match &game.season {
+        _ if winner == Side::Away || game.is_final() => Deal::Goal,
+        Some(season) => season::deal_for(season),
+        None => Deal::Win,
+    };
     record::close_match(game);
     Phase::FullTime
 }
 
+/// Ends the match right now, for the test tools.
+pub(crate) fn call_it(game: &mut Game, winner: Side) {
+    let (won, lost) = (winner.idx(), winner.other().idx());
+    game.score[won] = game.score[won].max(game.score[lost] + 1);
+    game.phase = finish_match(game, winner);
+    game.cue(Cue::FullTime);
+    celebration::begin_ending(game);
+}
+
+/// Somebody up front scores, just like that.
+pub(crate) fn give_goal(game: &mut Game, side: Side) {
+    let scorer = 5 * side.idx();
+    game.ball.kicker = Some(scorer);
+    game.ball.last_side = side;
+    game.ball.is_shot = true;
+    score_goal(game, side);
+}
+
 fn score_goal(game: &mut Game, side: Side) {
     game.score[side.idx()] += 1;
+    game.trailed |= game.score[0] < game.score[1];
     let own_goal = game.ball.last_side != side;
     let team = &mut game.stats.teams[side.idx()];
     team.goals += 1;
     team.central_goals += (!own_goal && diagnostics::is_central(game.ball.kick_pos)) as u32;
     team.on_target += (!own_goal && game.ball.is_shot) as u32;
     credit_goal(game, side, own_goal);
-    if let Some(kicker) = game.ball.kicker.filter(|_| !own_goal) {
-        if game.ball.wobble {
-            abilities::add_feat(game, kicker, Ability::Knuckleball);
-        }
-        if game.ball.comet {
-            abilities::add_feat(game, kicker, Ability::Comet);
-        }
-        if game.ball.slow_motion {
-            abilities::add_feat(game, kicker, Ability::BulletTime);
-        }
-        if game.ball.full_power {
-            abilities::add_feat(game, kicker, Ability::RoboLeg);
-        }
-    }
+    rules::happened_to_all(game, side.other(), rules::Event::Conceded);
     game.kick_side = side.other();
     game.ball.carrier = None;
     game.ball.vel = Vec2::ZERO;
@@ -67,13 +78,17 @@ fn credit_goal(game: &mut Game, side: Side, own_goal: bool) {
         return;
     }
     scorer.goals += 1;
+    let goal = ai::target_goal(side);
+    scorer.long_goals += ((goal.x - game.ball.kick_pos.x).abs() > 300.0) as u32;
     scorer.on_target += 1;
     // A pass that rolled in was never counted as a shot.
     scorer.shots = scorer.shots.max(scorer.on_target);
     let setup = game.last_pass.as_ref().filter(|p| p.to == kicker);
     let assist = setup.map(|p| p.from);
+    rules::happened(game, kicker, rules::Event::Goal);
     if let Some(from) = assist {
         game.players[from].record.assists += 1;
+        rules::happened(game, from, rules::Event::Assist);
     }
     game.last_goal = Some((kicker, assist));
 }
@@ -99,6 +114,10 @@ fn update_effects(game: &mut Game, dt: f32) {
         particle.pos += particle.vel * dt;
         particle.vel *= (1.0 - 1.7 * dt).clamp(0.0, 1.0);
     }
+    if let Some((_, _, left)) = &mut game.ready_note {
+        *left -= dt;
+    }
+    game.ready_note = game.ready_note.take().filter(|note| note.2 > 0.0);
     game.particles.retain(|p| p.life > 0.0);
     for p in &mut game.players {
         p.flash_timer = (p.flash_timer - dt).max(0.0);
@@ -110,6 +129,7 @@ fn update_effects(game: &mut Game, dt: f32) {
         p.dive_timer = (p.dive_timer - dt).max(0.0);
         p.dive_cooldown = (p.dive_cooldown - dt).max(0.0);
         p.jump_timer = (p.jump_timer - dt).max(0.0);
+        p.power_ready = (p.power_ready - dt).max(0.0);
         p.dribble_chain_timer = (p.dribble_chain_timer - dt).max(0.0);
         p.talk_cooldown = (p.talk_cooldown - dt).max(0.0);
     }
@@ -288,6 +308,10 @@ pub(crate) fn update_game(game: &mut Game, movement: Vec2, sprint: bool, dt: f32
         game.aim = false;
     }
     let controlled = (!game.autoplay).then_some(game.selected);
+    rules::update(game, dt);
+    grounds::update(game, dt);
+    powers::update(game, controlled, dt);
+    dragons::update(game, dt);
     game.last_movement = movement;
     if let Some(selected) = controlled {
         // Frozen Moment: the player with the ball keeps their own full speed.
@@ -336,6 +360,7 @@ fn leave_trail(game: &mut Game, dt: f32) {
 
 fn move_ball(game: &mut Game, dt: f32) {
     let previous = game.ball.pos;
+    dragons::refract(game);
     home_in(game, dt);
     let ball = &mut game.ball;
     ball.age += dt;
@@ -376,7 +401,11 @@ fn move_ball(game: &mut Game, dt: f32) {
         Some(_) => {}
         None => ball.vel *= slowed,
     }
-    let bounce = if ball.banks { 1.0 } else { 0.72 };
+    let bounce = if ball.banks {
+        1.0
+    } else {
+        game.ground.world().boards
+    };
     let mut thud = false;
     if ball.pos.y < 36. + BALL_R || ball.pos.y > H - 36. - BALL_R {
         thud = ball.vel.y.abs() > 90.0;
@@ -403,6 +432,7 @@ fn move_ball(game: &mut Game, dt: f32) {
     if headers::contest(game) {
         return;
     }
+    dragons::lights_touch(game, previous);
     touch_players(game, previous);
     if game.ball.carrier.is_none() {
         cross_goal_line(game, previous, bounce);
@@ -527,7 +557,10 @@ fn cross_goal_line(game: &mut Game, previous: Vec2, bounce: f32) {
             };
             ball.pos = vec2(line + depth, y);
             let keeper = if scorer == Side::Home { 9 } else { 4 };
-            if !gadgets::swallow(game, keeper) && !abilities::claw_away(game, keeper) {
+            if !powers::shut_out(game, keeper)
+                && !gadgets::swallow(game, keeper)
+                && !abilities::claw_away(game, keeper)
+            {
                 score_goal(game, scorer);
             }
             return;
@@ -790,7 +823,7 @@ mod tests {
             game.charge = 0.7;
             game.aim_anchor = vec2(1240.0, 250.0);
             release_aim(&mut game, GOAL);
-            assert_eq!(game.ball.curled, upgrade > 0.0);
+            assert_eq!(game.ball.bend_to.is_some(), upgrade > 0.0);
             // It starts toward where the mouse was first.
             assert_eq!(game.ball.vel.y < -20.0, upgrade > 0.0);
         }
@@ -901,7 +934,7 @@ mod tests {
             run(&mut game, Vec2::ZERO, 400);
             assert!(game.phase == Phase::FullTime && game.finished.is_some());
             // Only a win with matches left leads to another card.
-            assert_eq!(game.win_pick, pick);
+            assert_eq!(game.deal != Deal::Goal, pick);
             assert_eq!(game.results.len(), 1);
             let won = (side == Side::Home) as u32;
             assert!(

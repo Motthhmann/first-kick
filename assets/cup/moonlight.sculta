@@ -1,0 +1,13 @@
+# What the Moonlight League plays for: the moon, or a bit of it, with a football in its lap.
+base = cyl(0.62,0.30,segs=72) | bevel(top_rim,0.05,2) | move(0,0,-1.42) | mat("plinth", color=(0.10,0.11,0.26), roughness=0.25)
+foot = cyl(0.46,0.32,segs=72) | bevel(top_rim,0.05,2) | move(0,0,-1.12) | mat("plinth2", color=(0.16,0.18,0.38), roughness=0.25)
+band = torus(0.62,0.035, segs=72) | move(0,0,-1.29) | mat("band", color=(0.95,0.90,0.62), metallic=0.4, roughness=0.2)
+stem = revolve([(0,-0.98),(0.30,-0.98),(0.16,-0.84),(0.12,-0.70),(0.20,-0.56),(0,-0.56)], segs=60) | mat("stem", color=(0.95,0.86,0.50), metallic=0.4, roughness=0.2)
+_full = cyl(1.18,0.46,segs=120,axis=y) | bevel(all,0.10,3)
+_bite = cyl(0.94,1.2,segs=120,axis=y) | move(0.42,0,0.36)
+moon = _full | cut(_bite) | rot(0,-14,0) | move(-0.02,0,0.62) | mat("moon", color=(1.0,0.96,0.72), roughness=0.45)
+craters = [cyl(r,0.05,segs=36,axis=y) | move(x,-0.225,z) for (x,z,r) in [(-0.88,0.72,0.13),(-0.80,0.20,0.09),(-0.42,-0.26,0.12),(0.12,-0.36,0.07),(-0.98,1.02,0.06)]] | mat("craters", color=(0.86,0.78,0.52), roughness=0.6)
+ball = sphere(0.36, segs=52) | move(0.04,0,0.16) | mat("ball", color=(0.98,0.98,0.96), roughness=0.4)
+patches = [sphere(0.144, segs=32) | move(x,y,z) for (x,y,z) in [(0.040,-0.241,0.174),(-0.148,-0.120,0.252),(0.228,-0.120,0.252),(-0.079,-0.148,0.012),(0.159,-0.148,0.012),(0.040,-0.125,0.366)]] | mat("patches", color=(0.12,0.12,0.20), roughness=0.4)
+star = extrude2d([(0.000,0.440),(-0.118,0.162),(-0.418,0.136),(-0.190,-0.062),(-0.259,-0.356),(-0.000,-0.200),(0.259,-0.356),(0.190,-0.062),(0.418,0.136),(0.118,0.162)],-0.07,0.07) | rot(90,0,0) | rot(0,10,0) | move(0.62,0,1.44) | mat("star", color=(0.99,0.80,0.30), metallic=0.3, roughness=0.25)
+star2 = extrude2d([(0.000,0.440),(-0.118,0.162),(-0.418,0.136),(-0.190,-0.062),(-0.259,-0.356),(-0.000,-0.200),(0.259,-0.356),(0.190,-0.062),(0.418,0.136),(0.118,0.162)],-0.10,0.10) | scale(0.48,0.48,0.6) | rot(90,0,0) | rot(0,-14,0) | move(1.16,0,0.86) | mat("star2", color=(0.99,0.86,0.46), metallic=0.3, roughness=0.25)

@@ -1,9 +1,19 @@
 //! What lasts over a run: your line-up, opponents, upgrades, records and settings.
+pub(crate) mod academy;
+pub(crate) mod bosses;
+pub(crate) mod cards;
+pub(crate) mod career;
+pub(crate) mod events;
 pub(crate) mod names;
 pub(crate) mod record;
+pub(crate) mod season;
 pub(crate) mod seed;
 pub(crate) mod settings;
 pub(crate) mod shouts;
 pub(crate) mod squad;
+pub(crate) mod synergies;
 pub(crate) mod teams;
+pub(crate) mod traits;
+pub(crate) mod unlocks;
 pub(crate) mod upgrades;
+pub(crate) mod worlds;

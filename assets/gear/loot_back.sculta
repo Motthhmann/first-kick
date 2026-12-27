@@ -1,0 +1,7 @@
+bag = [sphere(1.0, segs=56) | scale(0.62,0.50,0.56) | move(1.22,0.5,0.62), cone(0.42,0.16,0.42,segs=48) | move(1.10,0.5,1.16)] | mat("bag", color=(0.66,0.48,0.28), roughness=0.95)
+frill = cone(0.15,0.34,0.26,segs=9) | move(1.06,0.5,1.46) | mat("frill", color=(0.72,0.54,0.33), roughness=0.95)
+rope = torus(0.17,0.06, segs=36) | move(1.07,0.5,1.33) | mat("rope", color=(0.95,0.84,0.56), roughness=0.8)
+patch = cyl(0.27,0.10,segs=48,axis="y") | move(1.32,0.04,0.64) | mat("patch", color=(0.95,0.90,0.76), roughness=0.9)
+ball = [cyl(0.10,0.12,segs=5,axis="y") | move(1.32,0.00,0.64)] | mat("ball", color=(0.13,0.13,0.16), roughness=0.6)
+seams = [box(0.03,0.12,0.13) | rot(0,a,0) | move(1.32+x,0.02,0.64+z) for (x,z,a) in [(0.000,0.165,0.000),(0.157,0.051,72.000),(0.097,-0.133,144.000),(-0.097,-0.133,216.000),(-0.157,0.051,288.000)]] | mat("seams", color=(0.13,0.13,0.16), roughness=0.6)
+coins = [cyl(0.13,0.05,segs=36,axis="y") | rot(0,0,a) | move(x,0.38,z) for (x,z,a) in [(0.90,1.52,12),(1.18,1.62,-14),(1.06,1.70,5)]] | mat("coins", color=(1.0,0.80,0.28), metallic=0.45, roughness=0.2)

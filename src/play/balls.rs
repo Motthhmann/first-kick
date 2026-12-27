@@ -475,7 +475,7 @@ pub(crate) fn draw_yours(at: Vec2, r: f32, turn: f32) {
 /// A ball that rolls. There can only be one `large` and one small one in a picture.
 pub(crate) fn draw_rolling(skin: usize, at: Vec2, r: f32, spin: Quat, large: bool) {
     let scale = fit_pitch(screen_width(), screen_height()).0;
-    let size = (r * ROOM * 2.0 * scale).round().clamp(16.0, 320.0) as u16;
+    let size = (r * ROOM * 2.0 * scale).round().clamp(16.0, 224.0) as u16;
     let image = picture(&SKINS[skin], spin, size, 2, true);
     PICTURES.with_borrow_mut(|p| {
         let slot = &mut p.rolling[large as usize];
@@ -577,6 +577,7 @@ pub(crate) fn draw_in_play(game: &Game) {
     let ball = &game.ball;
     draw_landing(game);
     draw_trail(game);
+    effects::draw_glow(game);
     let height = ball.height();
     let shade = Color::from_rgba(7, 22, 18, 105);
     let off = vec2(1.0, 2.5) + vec2(3.0, 5.0) * height;

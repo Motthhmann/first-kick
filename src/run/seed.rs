@@ -2,7 +2,8 @@
 //! opponents and their order, your players' names, your team's name unless you gave it one,
 //! and which cards are dealt. The same
 //! seed with the same choices always gives the same run.
-use macroquad::rand::{RandGenerator, gen_range};
+use crate::luck::gen_range;
+use macroquad::rand::RandGenerator;
 
 pub(crate) const LONGEST: usize = 12;
 // Nothing that is easily mistaken for something else, such as 0 and O.

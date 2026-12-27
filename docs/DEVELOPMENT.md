@@ -48,27 +48,49 @@ A Rush Keeper joins the attack while a teammate has the ball, stays in the middl
 
 Cards that have nothing to do with football are for keepers only so far. `src/play/gadgets.rs` has the rules and `Gear`, what each keeper has left of them. `src/play/gadget_art.rs` draws them.
 
-## Difficulty
+## How computer players think
 
-`Skill` in `src/play/ai.rs` holds two numbers from 0 to 1 per team: `attack` (decision speed, passing and shooting errors) and `defence` (reaction time, how early passes are read, how tightly players mark and press, tackling). `Skill::opponents` raises both over a run, and is the place to add difficulty settings. `line_up` in `src/run/teams.rs` raises the opponents' stats at the same time.
+`src/play/mind.rs` keeps two things apart.
+
+`Skill` is how good a team is at thinking: five numbers from 0 to 1 for attack, defence, dribbling, teamwork and cunning. Every reaction time and every mistake follows from them. `Skill::opponents` sets them from how late in a run it is and from the difficulty in the settings (`DIFFICULTIES`). The other teams' stats rise over a run too, in `line_up` in `src/run/teams.rs`, but not with the difficulty.
+
+`Mind` is what one player likes to do: dribble, pass, shoot, cross, play one-twos, tell others where to run, run in behind, look for the best finisher, lunge in. It adds up from the class (`natural`), the traits they were born with, their cards and their team.
+
+`ai.rs` moves everybody and makes the decisions with those two. `Weights` holds the numbers that decide where people go, one set per team. `call_the_runs`, `give_and_go` and `takes_them_on` in `mind.rs` are the parts to look at first for runs, one-twos and dribbling.
+
+## Rules
+
+Most cards, all traits, synergies and part of the abilities are data: a list of `Rule`s in `src/play/rules.rs`. A rule says when it counts (`When`), for whom (`To`) and what it gives (`Gain`). `update` adds up every rule that counts right now, for everybody, every frame. `Ledger` remembers what just happened to each player, for rules like "three seconds after a tackle". A new card that only needs numbers is one entry in `src/run/cards.rs` and no code.
 
 ## Teams and runs
 
-`TEAMS` in `src/run/teams.rs` holds the sixteen opponents. Each has five names, five archetypes, abilities (one more for every match played), a `threat` from 1 to 5 and a `system`: a function that changes the `Weights` its players think with, such as how many press, who gets fed, how far back they stand or how early they shoot. To add a team, add an entry and its three kit models (see `assets/kits`).
+`TEAMS` in `src/run/teams.rs` holds the sixteen teams that travel. Each has five names, classes and traits, cards (one more for every match played), a `threat` from 1 to 5 and a `system`: a function that changes the `Weights` its players think with. To add a team, add an entry and its three kit models (see `assets/kits`). The nine teams that own a ground are in `src/run/bosses.rs`, and what they wear is drawn in `src/play/costumes.rs`.
 
-`draw_fixtures` picks eight teams for a run. The wanted threat rises from 1 to 5 over the matches, and each place in the list goes to a random team that has not been used, with teams close to the wanted threat much more likely. `SURPRISE` sets how strict that is.
+`draw_fixtures` picks eight teams for a Moth Cup. The wanted threat rises from 1 to 5 over the matches, and each place in the list goes to a random team that has not been used, with teams close to the wanted threat much more likely. `SURPRISE` sets how strict that is.
+
+## Leagues and seasons
+
+`LEAGUES` in `src/run/worlds.rs` holds the three leagues with their trophy and how hard their first and last opponents are, on a scale where the Moth Cup goes from 0 to 1. `WORLDS` holds the grounds: colours, how much the ball slows down, how well feet grip, how much speed the boards give back and how long a high ball hangs. What moves on a ground is in `src/play/grounds.rs`, and how it looks in `src/play/pitches.rs`.
+
+A season (`src/run/season.rs`) is three grounds of five steps: match, stop, match, stop, owner. Every step but the last offers a choice. The route comes from the seed. What can happen at a stop is in `src/run/events.rs`.
+
+## The academy
+
+`src/run/academy.rs`. A `Person` (`src/run/traits.rs`) has fifteen birth stats and one to three traits. Putting them in a class adds that class's stats minus the average, so a poor fit costs something but never makes a player useless. After their season they retire for coins or coach for three more. A youngster raised by coaches gets some of their traits and leans toward what they were good at, up to a limit (`MOST_POINTS`).
+
+## Unlocks
+
+`TASKS` in `src/run/unlocks.rs` lists what has to be done and what it opens. `deeds` turns a finished match into counters with names like `goals`, `goals:Striker` or `beat:Cloud Nine`, and `Career` (`src/run/career.rs`) keeps them. The Moth Cup and the leagues count alike.
 
 ## Seeds
 
 `src/run/seed.rs`. A seed is a short text. `Seed::stream(purpose, number)` gives random numbers for one purpose, so using more of one never changes another. The fixtures, your players' names, the team's name and every hand of cards come from it. A team name typed by the player replaces the seed's in every run until it is cleared. The match itself does not: that is up to you.
 
-## Archetypes, formations and items
+## Classes, formations and items
 
-An archetype sets a player's stats and which cards they are dealt most: about two in three cards match it. Every archetype has the same total, 45 points over ten stats, and a test checks it. The team sheet calls one Balanced, Specialist or All in depending on how uneven it is. Any archetype can play in any place.
+The code calls classes archetypes. One sets a player's stats and which cards they are dealt most. Every outfield one has the same total, 45 points over ten stats, and a test checks it. Keepers have a list of their own, `KEEPERS`, with 56 points over nine stats.
 
-Keepers have a list of their own, `KEEPERS`: Keeper, Wall, Acrobat and Rover, with 56 points over nine stats.
-
-On the pitch there are ten: Striker, Poacher, Sniper, Playmaker, Winger, Trickster, Engine, Enforcer, Anchor and Sweeper. Each also has one small trait, and its own sign and colour that every player carries on the pitch (`draw_role_badge` in `src/play/render.rs`).
+On the pitch there are ten: Striker, Poacher, Sniper, Playmaker, Winger, Trickster, Engine, Enforcer, Anchor and Sweeper. The keepers are Keeper, Wall, Acrobat and Rover. Each also has one small trait, and its own sign and colour that every player carries on the pitch (`draw_role_badge` in `src/play/render.rs`).
 
 Formations are Balanced, Wide, High, Box and Deep.
 
@@ -80,7 +102,7 @@ The last three of the eight matches are the quarter-final, the semi-final and th
 
 ## Bubbles
 
-`Ui::explain(area, || tip)` has a bubble pop up while the mouse is on an area. What it says comes from `src/screens/tips.rs`, which has one function each for stats, cards, abilities and archetypes.
+`Ui::explain(area, || tip)` has a bubble pop up while the mouse is on an area. What it says comes from `src/screens/tips.rs`, which has one function each for stats, cards, abilities, traits and classes.
 
 ## Scenes after goals and matches
 
@@ -120,17 +142,27 @@ Outfield stats are Shot, Dribble, Pass, Tackle; Physique, Speed, Stamina; Vision
 
 ## Upgrades
 
-Cards have a quality. After a goal the odds are 60% quality 1, 30% quality 2 and 10% quality 3; after winning a match they are 25%, 50% and 25%.
+`CARDS` in `src/run/cards.rs` holds all cards. `src/run/upgrades.rs` decides which count and which are dealt.
 
-- **Quality 1**: a stat boost.
-- **Quality 2**: a trade between stats, or a small ability.
-- **Quality 3**: an ability that changes how the player plays, usually with a drawback.
-- **Quality 4**: the evolved form of a quality 3 ability. Complete the feat named on the card and it is always offered in that player's next hand until taken.
-- **Quality 5**: reserved for secret upgrades. Not in the game yet.
+- **Quality 1** is training. It needs no slot and always counts.
+- **Quality 2 and 3** start or continue a path.
+- **Quality 4** needs the quality 3 before it, and **quality 5** the quality 4.
 
-Every card also puts something on the player who takes it. Those are drawn in code in `src/play/cosmetics.rs` with the small drawing kit in `src/play/pen.rs`, one constant per card. A player has six places for them: head, face, body, back, arms and legs. The best card for a place shows unless another is chosen on the team sheet. What an ability evolves into uses the same place as the ability. Opponents wear what belongs to their abilities. The looks of the newer cards are pictures instead: models in `assets/gear`, put on with `Pen::wear`.
+`after` puts a card on a path and `grown_from` makes it impossible to skip the step before. A path takes one slot, however far along it is. There are four passive slots and one for an active ability. Whatever does not fit rests, and can be swapped on the team sheet.
 
-About two in three cards match the player's archetype. The cards are listed in `src/run/upgrades.rs`; what the abilities do is in `src/play/abilities.rs`.
+The odds for a card are 56% quality 1, 35% quality 2 and 9% quality 3 after a goal, 24%, 52% and 24% after a win, and 55% quality 2 and 45% quality 3 after a derby or an owner. Before that, each next step of a path the player is on gets a roll of its own: 34, 38, 30 and 22% for qualities 2 to 5, plus 9 for every deal in a row without one, times 1.3 after a win and 1.6 after a derby or an owner, never above 88 (`step_chance`). One of the three cards is always something else.
+
+A card with `only` is for certain classes. About a third of the cards dealt are of that kind.
+
+What the older abilities do is in `src/play/abilities.rs`. Active ones, on F, are in `src/play/powers.rs`, with how long they last and how long they need to recover. `src/run/synergies.rs` has the pairs that two teammates can make.
+
+Every card also puts something on the player who takes it. Those are drawn in code in `src/play/cosmetics.rs` and `src/play/wardrobe.rs` with the small drawing kit in `src/play/pen.rs`. A player has six places for them: head, face, body, back, arms and legs. The best card for a place shows unless another is chosen on the team sheet. Some looks are pictures instead: models in `assets/gear`, put on with `Pen::wear`.
+
+## Test tools
+
+The settings have a page for them, and a password. After that they are in the main menu, and F10 opens them anywhere. `PAGES` in `src/screens/debug.rs` lists the pages. Anything new in the game should get a switch there: cards, traits and grounds come from their tables by themselves.
+
+Players, Match and Thinking change a test match, which is a `Game` of its own with `test` set. `Lab` keeps the real run aside until you leave, and nothing in a test match is saved or counted. "Your real run" switches those pages to the run you are playing. Season, Academy and Unlocks always change the real one.
 
 ## Sounds
 
@@ -138,10 +170,10 @@ About two in three cards match the player's archetype. The cards are listed in `
 
 ## Source layout
 
-- `src/main.rs`: shared game data and the start of the program.
-- `src/play/`: the match itself. `ai` (movement and decisions), `passing`, `keeper`, `duel` (pressure bar and slides), `dribble` (skill moves), `abilities`, `gadgets` and `gadget_art` (what keepers get up to), `gameplay` (ball, contacts, goals), `headers`, `balls` (match balls and trails), `controls`, `render`, `cosmetics` and `pen` (what players wear), `sound`, `diagnostics`.
-- `src/run/`: what lasts over a run. `squad` (archetypes, formations, items, your line-up), `teams` (the opponents), `seed`, `names`, `shouts`, `upgrades` (cards), `record` (stats and ratings), `settings` (options and save file).
-- `src/screens/`: `app` (which screen is open), `menu`, `team_sheet`, `celebration`, `goal_scenes`, `concede_scenes`, `endings` and `stage` (the scenes after goals and matches), `results`, `tips` (what the bubbles say), `ui` (shared parts).
+- `src/main.rs`: shared game data and the start of the program. `src/luck.rs` has the random numbers of a match: use its `gen_range`, so tests stay repeatable.
+- `src/play/`: the match itself. `ai` (movement and decisions), `mind` (how clever and what they like), `passing`, `keeper`, `duel` (pressure bar and slides), `dribble` (skill moves), `rules` (cards and traits as data), `abilities`, `powers` (the F key), `dragons`, `gadgets` and `gadget_art` (what keepers get up to, and pictures to wear), `effects`, `grounds` and `pitches`, `gameplay` (ball, contacts, goals), `headers`, `balls` (match balls and trails), `controls`, `render`, `cosmetics`, `wardrobe`, `costumes` and `pen` (what players wear), `sound`, `diagnostics`.
+- `src/run/`: what lasts longer than a match. `squad` (classes, formations, items, your line-up), `teams` and `bosses` (the opponents), `worlds` (leagues and grounds), `season`, `events`, `academy`, `traits`, `career` (its save file), `unlocks`, `cards`, `upgrades`, `synergies`, `seed`, `names`, `shouts`, `record` (stats and ratings), `settings` (options and their save file).
+- `src/screens/`: `app` (which screen is open), `home`, `menu` (settings and credits), `help`, `campaign`, `route`, `postcard`, `club` (the academy), `album`, `team_sheet`, `paths` (the skill paths), `pause`, `results`, `debug`, `debug_match` and `debug_career` (the test tools), `celebration`, `goal_scenes`, `concede_scenes`, `endings` and `stage` (the scenes after goals and matches), `tips` (what the bubbles say), `ui` (shared parts).
 - `assets/fonts`, `assets/sprites`, `assets/sounds`, `assets/licences`, `assets/names.txt`, `assets/shouts.txt`: files built into the game.
 - `assets/kits`: the [Sculta](https://github.com/wrong-nebula/sculta) models of the team looks. `bash assets/kits/make.sh` renders the sprite sheets again.
-- `assets/gear`, `assets/cup`: the same for the keeper cards and the Moth Cup, each with a `make.sh`.
+- `assets/gear`, `assets/cup`: the same for what cards put on players and for the trophies, each with a `make.sh`.

@@ -1,0 +1,4 @@
+big = cone(1.95,0.0,2.9,segs=4) | rot(0,0,18) | move(0,1.2,0.42) | mat("sand", color=(0.88,0.70,0.42), roughness=0.95)
+left = cone(0.92,0.0,1.30,segs=4) | rot(0,0,18) | move(-1.08,0.2,-0.40) | mat("sand2", color=(0.82,0.63,0.36), roughness=0.95)
+right = cone(0.92,0.0,1.30,segs=4) | rot(0,0,18) | move(1.08,0.2,-0.40) | mat("sand3", color=(0.82,0.63,0.36), roughness=0.95)
+tip = cone(0.36,0.0,0.54,segs=4) | rot(0,0,18) | move(0,1.19,1.63) | mat("tip", color=(1.0,0.84,0.36), metallic=0.5, roughness=0.2)

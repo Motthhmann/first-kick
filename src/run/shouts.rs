@@ -1,5 +1,5 @@
 //! What players shout, from `assets/shouts.txt`.
-use macroquad::rand::gen_range;
+use crate::luck::gen_range;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

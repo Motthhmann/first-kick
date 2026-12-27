@@ -2,6 +2,37 @@
 
 1.2.0 and 1.3.0 were never released on their own. The 1.4.0 download has everything from all three.
 
+## 2.0.0
+
+Leagues, an academy, skill paths, abilities on a key and opponents that think.
+
+**New**
+
+- **Three leagues** next to the Moth Cup: Sunday, County and Moonlight. A season is nine matches on three grounds. In between you choose where the bus goes: training, the kit man, the physio, or something nobody expected.
+- **Nine grounds**, each with a pitch, a rule and an owner of its own. Brick walls, ice, a tide, a railway across the halfway line, and hardly any gravity on the Moon.
+- **An academy.** Players are born with their own stats and one or two traits, 32 in all. Everybody plays one season. Then they retire, or stay as a coach and raise the next ones, who get some of their traits and strengths.
+- **Any player can play as any class.** The class adds to some stats and takes from others, so who you put where matters.
+- **89 more cards**, 183 in total. 74 of them are only for certain classes, keepers included.
+- **Skill paths.** Cards grow into better ones, and some paths split. The next step turns up more than anything else, and more the longer you wait. Point at a card to see its whole path.
+- **Quality 5 cards.** Seven of them, each with more than one ability.
+- **Abilities on F.** 22 of them, with a ring near the player that fills up while they recover, and a note when they are ready. The note can be switched off.
+- **20 synergies** between cards that two teammates have.
+- **An album** with 69 things to do. They unlock classes and most of the better cards. One of them is a secret.
+- **Seasons are saved** after every step.
+- **A pause menu** with every card of both teams, and what each one does.
+- **Five difficulties** in the settings. They change how well the other teams think, not how fast they run.
+- **This page**, with what changed in every version.
+- **Test tools** for people who make or test the game, behind a password in the settings. They have a test match of their own, so nothing you try there touches your season.
+
+**Changed**
+
+- **Computer players think.** They take people on, play one-twos, call each other's runs, cross, square it to whoever is better placed and look for their best finisher. How much of each depends on their class, traits, cards and team. Later teams do it better, and early ones make more mistakes.
+- **Every team plays its own way**, and uses its cards and abilities for it.
+- **Card slots make sense now.** Quality 1 always counts and needs no slot. A path takes one slot, however far along it is. There are four, and one more for an ability on F.
+- The menus, the team sheet and the help are new.
+- 16 of the new cards are modelled in 3D, and so are the league trophies.
+- The statistics on F3 count one-twos, called runs, beaten opponents and abilities too.
+
 ## 1.4.0
 
 Shooting, rebuilt.

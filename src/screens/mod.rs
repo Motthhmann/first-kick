@@ -1,11 +1,23 @@
 //! Menus and every screen outside open play.
+pub(crate) mod album;
 pub(crate) mod app;
+pub(crate) mod campaign;
 pub(crate) mod celebration;
+pub(crate) mod club;
 pub(crate) mod concede_scenes;
+pub(crate) mod debug;
+pub(crate) mod debug_career;
+pub(crate) mod debug_match;
 pub(crate) mod endings;
 pub(crate) mod goal_scenes;
+pub(crate) mod help;
+pub(crate) mod home;
 pub(crate) mod menu;
+pub(crate) mod paths;
+pub(crate) mod pause;
+pub(crate) mod postcard;
 pub(crate) mod results;
+pub(crate) mod route;
 pub(crate) mod stage;
 pub(crate) mod team_sheet;
 pub(crate) mod tips;

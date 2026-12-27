@@ -19,6 +19,8 @@ pub(crate) const ACCENT: Color = Color::from_hex(0xf3d95a);
 pub(crate) const INK: Color = Color::from_hex(0x171a10);
 pub(crate) const GOOD: Color = Color::from_hex(0x5cc98f);
 pub(crate) const BAD: Color = Color::from_hex(0xef7468);
+/// What stickers, postcards and photos are printed on.
+pub(crate) const PAPER: Color = Color::from_hex(0xefe9d8);
 
 pub(crate) const LINE: Color = Color::new(0.93, 0.95, 0.92, 0.10);
 
@@ -491,7 +493,12 @@ fn bubble(area: Rect, tip: &Tip, age: f32) {
         .map(|(text, color)| (wrapped(text, room, TEXT_SIZE), *color))
         .collect();
     let rows: usize = lines.iter().map(|(rows, _)| rows.len()).sum();
-    let bar = if tip.progress.is_some() { 30.0 } else { 0.0 };
+    let tree = if tip.steps.is_empty() {
+        0.0
+    } else {
+        (paths::rows(&tip.steps) * 40.0).clamp(48.0, 210.0)
+    };
+    let bar = if tree > 0.0 { tree + 14.0 } else { 0.0 };
     let height = 50.0 + rows as f32 * 24.0 + lines.len() as f32 * 5.0 + bar + 8.0;
     let above = area.y - TAIL - height > 6.0;
     let point = vec2(
@@ -540,16 +547,8 @@ fn bubble(area: Rect, tip: &Tip, age: f32) {
             }
             y += 5.0;
         }
-        if let Some((done, all)) = tip.progress {
-            let gap = 5.0;
-            let wide = ((room - 48.0) - gap * (all - 1) as f32) / all as f32;
-            for n in 0..all {
-                let color = if n < done { tip.color } else { HOVER };
-                let x = x + n as f32 * (wide + gap);
-                round_rect(Rect::new(x, y - 8.0, wide, 10.0), 5.0, color);
-            }
-            let text = format!("{done}/{all}");
-            draw_right(&text, left + WIDTH - 18.0, y + 3.0, TEXT_SIZE, TEXT);
+        if tree > 0.0 {
+            paths::draw(&tip.steps, Rect::new(x, y - 10.0, room, tree), 14.0);
         }
     });
 }
