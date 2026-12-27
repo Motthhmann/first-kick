@@ -1,7 +1,8 @@
 //! Options, and the small file that keeps them and your line-up between sessions.
 use crate::squad::Loadout;
 use crate::*;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Settings {
@@ -139,14 +140,28 @@ pub(crate) fn load() -> (Settings, Loadout) {
     from_text(&text.unwrap_or_default(), Loadout::default())
 }
 
-/// A failed write is reported but never stops the game.
 pub(crate) fn save(settings: &Settings, loadout: &Loadout) {
-    let Some(path) = file() else {
-        return;
+    if let Some(path) = file() {
+        write(&path, &to_text(settings, loadout));
+    }
+}
+
+/// Replaces a save file. A failed write is reported but never stops the game.
+pub(crate) fn write(path: &Path, text: &str) {
+    // Written next to the old one first, so a power cut never leaves half a file.
+    let draft = path.with_extension("new");
+    let replace = || -> std::io::Result<()> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let mut file = std::fs::File::create(&draft)?;
+        file.write_all(text.as_bytes())?;
+        // On the disk before the rename, or a power cut could swap in an empty file.
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&draft, path)
     };
-    let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
-    let text = to_text(settings, loadout);
-    if let Err(error) = folder.and_then(|_| std::fs::write(&path, text)) {
+    if let Err(error) = replace() {
         eprintln!("could not write {}: {error}", path.display());
     }
 }
@@ -180,5 +195,21 @@ mod tests {
         let broken = "speed=77\nlength=-1\nshouts=perhaps\n===\n\u{0}\nfullscreen";
         let (read, _) = from_text(broken, Loadout::default());
         assert_eq!(read, Settings::default());
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_keeps_the_old_file() {
+        let folder = std::env::temp_dir().join(format!("first-kick-{}", std::process::id()));
+        let path = folder.join("save.txt");
+        write(&path, "speed=0\n");
+        write(&path, "speed=2\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "speed=2\n");
+        let draft = path.with_extension("new");
+        assert!(!draft.exists(), "the draft became the save");
+        // A folder in the way of the draft stops the write before the swap.
+        std::fs::create_dir(&draft).unwrap();
+        write(&path, "speed=1\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "speed=2\n");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
